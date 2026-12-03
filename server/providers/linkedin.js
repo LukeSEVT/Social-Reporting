@@ -5,6 +5,8 @@ const headersFor = token => ({ ...bearer(token), 'LinkedIn-Version': process.env
   'X-Restli-Protocol-Version': '2.0.0' });
 function next(page, previous) {
   const p = page.paging;
+  // Posts author finder can return a short page even when more posts
+  // follow. Use the provider's next URL intact (including opaque parameters).
   const href = p?.links?.find(link => link.rel === 'next')?.href;
   if (href) return href;
   if (p?.count > 0 && p.start + p.count < p.total) return url(previous, {start: p.start + p.count});
@@ -45,8 +47,9 @@ export default {
     }
     return [...accounts.values()];
   },
-  async collect({token, accountId, since, until}) {
+  async collect({token, accountId, since, until, postSince = since}) {
     const [start, end] = interval(since, until), headers = headersFor(token);
+    const [postStart] = interval(postSince, until);
     const org = /^\d+$/.test(accountId) ? `urn:li:organization:${accountId}` : accountId;
     const statsUrl = api('organizationalEntityShareStatistics', {q: 'organizationalEntity', organizationalEntity: org});
     // Rest.li 2.0 punctuation is structural; encode URNs, not lists or records.
@@ -60,7 +63,7 @@ export default {
     for await (const {elements} of pages(finder, {...headers, 'X-RestLi-Method': 'FINDER'}, next)) {
       for (const post of elements) {
         const at = post.publishedAt ?? post.createdAt;
-        if (at >= start && at < end && /^urn:li:(share|ugcPost):\d+$/.test(post.id)) selected.set(post.id, post);
+        if (at >= postStart && at < end && /^urn:li:(share|ugcPost):\d+$/.test(post.id)) selected.set(post.id, post);
       }
       // Older drafts can be published later; use publication time as the filter,
       // not creation-time sorting as a reason to truncate the listing.

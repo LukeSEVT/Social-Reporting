@@ -85,8 +85,40 @@ test('Instagram queries disjoint daily totals and paginated, lifetime feed metri
     likes:3,comments:1,value:100,scope:'lifetime'}]);
 });
 
+test('Instagram refreshes lifetime posts independently, retaining unavailable views and measured zero', async t => {
+  const postSince = '2024-07-01', metricDays = [];
+  const media = (id, timestamp) => ({id, timestamp, like_count:2, comments_count:0});
+  mock(t, (u, _, q) => {
+    if (u.pathname.endsWith('/ig/insights')) { metricDays.push(+q.since); return {data:[]}; }
+    if (u.pathname.endsWith('/ig/media')) {
+      assert.equal(+q.since, Date.parse(postSince) / 1000);
+      assert.equal(+q.until, Date.parse(when.until) / 1000 + 86399);
+      return {data:[media('outside','2024-06-30'),media('legacy',postSince),media('unsupported','2026-10-25'),
+        media('empty',when.since),media('zero',when.until),media('future','2026-11-03')]};
+    }
+    if (u.pathname.endsWith('/unsupported/insights')) return Response.json({error:{code:100}}, {status:400});
+    if (u.pathname.endsWith('/empty/insights')) return {data:[]};
+    if (u.pathname.endsWith('/zero/insights')) return {data:[{name:'views',values:[{value:0}]}]};
+  });
+  const {posts} = await providers.instagram.collect({token, accountId:'ig', ...when, postSince});
+  assert.deepEqual(metricDays,[start/1000,start/1000+86400]);
+  assert.deepEqual(posts.map(p => [p.id,p.value,p.likes,p.comments]),[
+    ['legacy',null,2,0],['unsupported',null,2,0],['empty',null,2,0],['zero',0,2,0]]);
+});
+
+test('Instagram propagates media insight authentication errors even when Graph returns HTTP 400', async t => {
+  mock(t, u => {
+    if (u.pathname.endsWith('/ig/insights')) return {data:[]};
+    if (u.pathname.endsWith('/ig/media')) return {data:[{id:'m',timestamp:when.since}]};
+    return Response.json({error:{code:190,message:'secret'}},{status:400});
+  });
+  await assert.rejects(providers.instagram.collect({token, accountId:'ig', ...when}), e =>
+    e.providerCode === 190 && !e.message.includes('secret'));
+});
+
 test('LinkedIn uses approved admin pages, Rest.li daily ranges and separate lifetime share/UGC stats', async t => {
   const org = 'urn:li:organization:42', share = 'urn:li:share:1', ugc = 'urn:li:ugcPost:2';
+  const postSince = '2026-08-05';
   mock(t, (u, {headers}, q) => {
     assert.equal(headers['X-Restli-Protocol-Version'],'2.0.0');
     assert.match(headers['LinkedIn-Version'], /^\d{6}$/);
@@ -95,10 +127,16 @@ test('LinkedIn uses approved admin pages, Rest.li daily ranges and separate life
       {elements:[{organization:org,role:'ADMINISTRATOR',state:'REVOKED'}],paging:{links:[{rel:'next',href:'?start=1'}]}};
     if (u.pathname.endsWith('/organizations/42')) return {localizedName:'Org'};
     if (u.pathname.endsWith('/posts')) {
-      if (q.start) return {elements:[{id:ugc,createdAt:start,commentary:'Newer'}, {id:'urn:li:share:3',createdAt:0}]};
       assert.equal(q.q,'author');
+      assert.equal(q.author,org);
+      if (q.start) {
+        assert.equal(q.start,'100');
+        assert.equal(q.after,'opaque+/=');
+        return {elements:[{id:ugc,createdAt:0,publishedAt:Date.parse(postSince),commentary:'Refreshed'},
+          {id:'urn:li:share:3',createdAt:Date.parse(postSince)-1}]};
+      }
       return {elements:[{id:share,createdAt:start,commentary:'Post',content:{media:{id:'urn:li:video:abc'}}}],
-        paging:{links:[{rel:'next',href:'?start=1'}]}};
+        paging:{start:0,count:100,links:[{rel:'next',href:`${u.pathname}${u.search}&start=100&after=opaque%2B%2F%3D`}]}};
     }
     if (u.pathname.includes('/videos/')) return {thumbnail:'https://test.licdn.com/cover.jpg'};
     assert.equal(q.organizationalEntity,org);
@@ -110,47 +148,63 @@ test('LinkedIn uses approved admin pages, Rest.li daily ranges and separate life
     if (q.ugcPosts === `List(${ugc})`) return {elements:[]};
   });
   assert.deepEqual(await providers.linkedin.accounts(token), [{id:org,name:'Org'}]);
-  const {days, posts} = await providers.linkedin.collect({token, accountId:org, ...when});
+  const {days, posts} = await providers.linkedin.collect({token, accountId:org, ...when, postSince});
   assert.deepEqual(days, [{date:when.since,value:12,clicks:2,likes:-1,shares:1}]);
   assert.deepEqual(posts.map(({id,value,scope}) => [id,value,scope]), [[share,77,'lifetime'],[ugc,0,'lifetime']]);
   assert.equal(posts[0].thumbnail,'https://test.licdn.com/cover.jpg');
+  assert.equal(posts[1].date,postSince);
 });
 
 test('YouTube reports Shorts-only activity, including earlier uploads, with actual daily post metrics', async t => {
   const requests = [];
+  const dates = ['2026-11-01','2026-11-02','2026-11-03','2026-11-04','2026-11-05'];
+  const ids = Array.from({length:51},(_,i) => `v${i}`);
   mock(t, (u, {headers}, q) => {
     assert.equal(headers.Authorization,'Bearer access');
     if (u.pathname.endsWith('/channels') && q.mine) return q.pageToken ?
       {items:[{id:'ch',snippet:{title:'Channel'}}]} : {items:[],nextPageToken:'next'};
     if (u.pathname.endsWith('/channels')) return {items:[{contentDetails:{relatedPlaylists:{uploads:'uploads'}}}]};
     if (u.pathname.endsWith('/playlistItems')) {
-      const id = q.pageToken ? 'v2' : 'v1';
-      return {nextPageToken:q.pageToken ? undefined : 'next',items:[{snippet:{title:id},contentDetails:{
-        videoId:id,videoPublishedAt:'2020-05-02T03:00:00Z'}}]};
+      const page = q.pageToken ? ids.slice(50) : ids.slice(0,50);
+      return {nextPageToken:q.pageToken ? undefined : 'next',items:page.map(id => ({snippet:{title:id},contentDetails:{
+        videoId:id,videoPublishedAt:'2020-05-02T03:00:00Z'}}))};
     }
     assert.equal(q.ids,'channel==ch');
     assert.equal(q.startDate,when.since);
-    assert.equal(q.endDate,when.until);
-    const filtered = !!q.filters;
-    if (filtered) assert.equal(q.filters,'video==v1,v2');
+    assert.equal(q.endDate,dates.at(-1));
+    const multi = q.filters?.includes(',');
+    assert.equal(q.dimensions, multi ? 'day,creatorContentType,video' : 'day,creatorContentType');
+    assert.equal(q.sort,q.dimensions);
+    assert.equal(q.maxResults,'200');
+    assert.deepEqual(q.metrics.split(',').sort(),['comments','engagedViews','estimatedMinutesWatched','likes','shares','views']);
     const keys = [...q.dimensions.split(','),...q.metrics.split(',')];
     requests.push(q.startIndex);
-    const make = (kind,date,views) => keys.map(k => ({
-      creatorContentType:kind,day:date,video:'v1',views,estimatedMinutesWatched:3,engagedViews:4,likes:1,comments:0,shares:1
+    const make = (kind,date,id,views) => keys.map(k => ({
+      creatorContentType:kind,day:date,video:id,views,estimatedMinutesWatched:3,engagedViews:4,likes:1,comments:0,shares:1
     })[k]);
-    const rows = q.startIndex === '201' ? [make('SHORTS',when.until,6)] : [make('SHORTS',when.since,7),
-      ...Array.from({length:199},() => make('VIDEO_ON_DEMAND',when.since,999))];
+    let rows;
+    if (!q.filters) rows = dates.flatMap(d => [make('SHORTS',d,null,7),make('VIDEO_ON_DEMAND',d,null,999)]);
+    else if (multi) {
+      assert.equal(q.filters,`video==${ids.slice(0,50).join(',')}`);
+      rows = q.startIndex === '201' ? [make('SHORTS',dates[4],'v0',7)] :
+        dates.slice(0,4).flatMap(d => ids.slice(0,50).map(id => id === 'v0' ?
+          make('SHORTS',d,id,7) : make('VIDEO_ON_DEMAND',d,id,999)));
+    } else {
+      assert.equal(q.filters,'video==v50');
+      rows = [make('LIVE_STREAM',dates[0],null,999)];
+    }
     return {columnHeaders:keys.map(name => ({name})),rows};
   });
   assert.deepEqual(await providers.youtube.accounts(token), [{id:'ch',name:'Channel'}]);
-  const {days, posts} = await providers.youtube.collect({token, accountId:'ch', ...when});
-  assert.deepEqual(requests,['1','201','1','201']);
-  assert.deepEqual(days.map(d => d.value),[7,6]);
+  const {days, posts} = await providers.youtube.collect({token, accountId:'ch', since:dates[0], until:dates.at(-1)});
+  assert.deepEqual(requests,['1','1','201','1']);
+  assert.deepEqual(days.map(d => d.value),[7,7,7,7,7]);
   assert.equal(posts.length,1);
   const p = posts[0];
   assert.equal(p.scope,'period');
-  assert.equal(p.value,13);
-  assert.equal(p.engagedViews,8);
+  assert.equal(p.id,'v0');
+  assert.equal(p.value,35);
+  assert.equal(p.engagedViews,20);
   assert.equal(p.date,'2020-05-01');
   assert.deepEqual(p.daily,days);
 });

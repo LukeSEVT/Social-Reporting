@@ -4,6 +4,12 @@ export async function json(url, options = {}) {
   if (!res.ok) {
     const error = new Error(`${new URL(url).hostname} returned HTTP ${res.status}`);
     error.status = res.status;
+    if (res.status === 400) {
+      // Graph uses HTTP 400 for unavailable media insights AND expired tokens.
+      // Keep only the numeric error code, never the body or a provider message.
+      const code = (await res.json().catch(() => null))?.error?.code;
+      if (Number.isInteger(code)) error.providerCode = code;
+    }
     throw error;
   }
   return res.json();

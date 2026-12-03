@@ -11,12 +11,13 @@ const pacificDate = new Intl.DateTimeFormat('en-CA', {
 
 // https://developers.google.com/youtube/analytics/channel_reports#time-based
 // creatorContentType is a DIMENSION, not a supported filter for this report.
+// The channel reports' Filters section permits video as an extra dimension
+// only with a multi-video filter; a single-video query already identifies it.
 async function* shortsRows({token, accountId, since, until}, ids = []) {
   const multi = ids.length > 1;
+  const dimensions = multi ? 'day,creatorContentType,video' : 'day,creatorContentType';
   const query = { ids: `channel==${accountId}`, startDate: since, endDate: until,
-    dimensions: multi ? 'day,creatorContentType,video' : 'day,creatorContentType',
-    metrics: Object.keys(metricMap).join(','), sort: multi ? 'day,creatorContentType,video' : 'day,creatorContentType',
-    maxResults: 200 };
+    dimensions, metrics: Object.keys(metricMap).join(','), sort: dimensions, maxResults: 200 };
   if (ids.length) query.filters = `video==${ids.join(',')}`;
   for (let startIndex = 1;; startIndex += 200) {
     const report = await json(url('https://youtubeanalytics.googleapis.com/v2/reports', {...query, startIndex}),
