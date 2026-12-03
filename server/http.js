@@ -2,11 +2,15 @@ import { requireIdentity } from '../cursor/identity.js';
 import { browserOrigin, cronAuthorized, HttpError, platforms } from './security.js';
 import { begin, choose, createBrand, disconnect, exchange, workspace } from './workspace.js';
 import { scheduledSync, sync } from './sync.js';
+import { startZernioAuth, finishZernioAuth } from './zernio-auth.js';
+import { finishZernio } from './zernio-link.js';
+import { listImportable, importAccount } from './zernio-import.js';
 
 const headers = {
   'cache-control':'private, no-store', 'referrer-policy':'no-referrer', 'x-content-type-options':'nosniff',
 };
 const json = (body, status = 200) => Response.json(body, {status, headers});
+const redirect = location => new Response(null, {status:303, headers:{...headers,location}});
 const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const unavailable = () => { throw new HttpError(404, 'Not found.'); };
 
@@ -69,6 +73,27 @@ export async function handle(request, path, providers, identify = requireIdentit
     // untouched so existing rows and credential encryption contexts still work.
     if (!['production','preview'].includes(viewer.stage)) throw new HttpError(403, 'Invalid identity stage.');
     const owner = viewer.stage === 'preview' ? `preview:${viewer.sub}` : viewer.sub;
+    if (method === 'POST' && path === 'zernio/auth/start') return json(await startZernioAuth(owner,origin));
+    if (method === 'POST' && path === 'zernio/import/options') return json(await listImportable(owner,await body(request)));
+    if (method === 'POST' && path === 'zernio/import') {
+      const imported=await importAccount(owner,await body(request));
+      try { await sync(owner,imported.id,providers); }
+      catch(err){ if(!(err instanceof HttpError)) throw err; }
+      return json(imported,201);
+    }
+    if (method === 'GET' && (path === 'zernio/auth/callback' || path === 'oauth/zernio/callback')) {
+      await finishZernioAuth(owner,new URL(request.url).searchParams);
+      return redirect('/?zernio=connected#connections');
+    }
+    if (method === 'GET' && path === 'zernio/connect/callback') {
+      const {id,brandId,error} = await finishZernio(owner,new URL(request.url).searchParams);
+      if (id) {
+        try { await sync(owner,id,providers); }
+        catch (err) { if (!(err instanceof HttpError)) throw err; }
+      }
+      const query = new URLSearchParams({brand:brandId,...(error ? {connectError:error} : {connected:'1'})});
+      return redirect(`/?${query}#connections`);
+    }
     if (method === 'GET' && path === 'workspace') return json(await workspace({...viewer,sub:owner}));
     if (method === 'POST' && path === 'brands') return json(await createBrand(owner, await body(request)), 201);
     if (method === 'POST' && path === 'connect') return json(await begin(owner, await body(request), origin, providers));

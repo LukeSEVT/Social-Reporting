@@ -3,6 +3,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { sql } from './db.js';
 import { HttpError, jsonId, open, safeUrl, seal } from './security.js';
 import { context, finishedDay, shiftDay } from './workspace.js';
+import { getZernioKey } from './zernio-auth.js';
+import { collectZernio } from './providers/zernio.js';
+import { checkZernioCollection } from './zernio-link.js';
 
 const day = t => new Date(t).toISOString().slice(0, 10);
 const dateKey = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) && day(Date.parse(v)) === v;
@@ -58,17 +61,17 @@ export async function sync(owner, rawId, providers) {
     const exists = await sql('select 1 from connections where owner=$1 and id=$2', [owner,id]);
     throw new HttpError(exists.length ? 409 : 404, exists.length ? 'A sync is already running.' : 'Connection not found.');
   }
-  const aad = context(owner, row.brand_id, row.platform);
-  const adapter = providers[row.platform];
   const start = Date.now();
   const until = finishedDay(row.platform, start);
   const oldest = shiftDay(until, 1 - initialDays[row.platform]);
   const overlap = row.last_sync && shiftDay(finishedDay(row.platform, row.last_sync), -6);
-  const since = overlap && overlap > oldest && overlap <= until ? overlap : oldest;
+  let since = overlap && overlap > oldest && overlap <= until ? overlap : oldest;
   const postSince = row.platform === 'youtube' ? since : shiftDay(until, -89);
   const guard = [owner, id, lease];
   let message = retryMessage;
-  try {
+  async function collectNative() {
+    const aad = context(owner, row.brand_id, row.platform);
+    const adapter = providers[row.platform];
     let token = open(row.token_box, aad);
     const refresh = async () => {
       message = reconnectMessage;
@@ -85,14 +88,25 @@ export async function sync(owner, rawId, providers) {
     const expiring = token.expires_at && token.expires_at < start + 5 * 60000;
     if (expiring) await refresh();
     const collect = () => adapter.collect({token, accountId:row.account_id, since, postSince, until});
-    let result;
-    try { result = await collect(); }
+    try { return await collect(); }
     catch (err) {
       if (err.status === 401 && !expiring) await refresh();
       else if (err.status === 429 || (err.status >= 500 && err.status <= 599)) await delay(500);
       else throw err;
-      result = await collect();
+      return collect();
     }
+  }
+  try {
+    let result;
+    if (row.provider === 'zernio') {
+      const key = await getZernioKey(owner);
+      const current=await checkZernioCollection(key,row);
+      if(row.platform==='instagram' && current.metadata?.loginMethod==='facebook_login'){
+        const floor=shiftDay(until,-29);
+        if(since<floor)since=floor;
+      }
+      result = await collectZernio({key,platform:row.platform,accountId:row.account_id,profileId:row.profile_id,since,until,postSince});
+    } else result = await collectNative();
     const {days, posts} = snapshot(row.platform, row, result, since, postSince, until, shiftDay(until,-729), day(Date.now()));
     const done = await sql(`update connections set days=$4::jsonb, posts=$5::jsonb, last_sync=now(), intended_end=$6::date,
       sync_error=null,lease_id=null,lease_until=null where owner=$1 and id=$2 and lease_id=$3 returning id`,
@@ -100,8 +114,8 @@ export async function sync(owner, rawId, providers) {
     if (!done.length) throw new HttpError(409, 'Connection changed during sync.');
     return {ok:true};
   } catch (err) {
-    if (err instanceof HttpError && err.status === 409) throw err;
-    if ([401,403].includes(err.status)) message = reconnectMessage;
+    if (err instanceof HttpError && err.status === 409 && row.provider !== 'zernio') throw err;
+    if ([401,403,409].includes(err.status)) message = reconnectMessage;
     await sql(`update connections set lease_id=null, lease_until=null, sync_error=$4
       where owner=$1 and id=$2 and lease_id=$3`, [...guard, message]);
     throw new HttpError(502, message);
@@ -110,6 +124,7 @@ export async function sync(owner, rawId, providers) {
 
 export async function scheduledSync(providers) {
   await sql('delete from oauth_flows where expires_at <= now()');
+  await sql('delete from zernio_link_flows where expires_at <= now()');
   const rows = await sql(`select owner,id from connections where
     (last_sync is null or last_sync < date_trunc('day',now() at time zone 'UTC') at time zone 'UTC')
     order by last_sync nulls first,id`);

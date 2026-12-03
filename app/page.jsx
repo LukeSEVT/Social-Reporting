@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowUpRight,
   CalendarDays,
@@ -29,6 +29,7 @@ import {
 import { Spark, Trend } from "./charts";
 import { Content } from "./content";
 import { Connections, BrandForm, api } from "./connections";
+import { LINK_CHANGED, LINK_INTENT, readIntent, announceLink } from "./link-flow";
 
 const nav = [
   ["Overview", Grid2X2],
@@ -109,35 +110,70 @@ export default function Page() {
     [days, N] = useState(30),
     [chosen, A] = useState(""),
     [brandForm, F] = useState(false),
+    [requestedPlatform, requestPlatform] = useState(null),
+    [linkError, setLinkError] = useState(""),
     [error, E] = useState(""),
     [open, O] = useState(false);
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     const d = await api("workspace");
     W(d);
     E("");
     return d;
-  };
+  }, []);
   useEffect(() => {
     const q = new URLSearchParams(location.search);
+    const intent=readIntent();
     const onHash = () => {
       const s = location.hash.slice(1).toLowerCase();
       V(nav.find(([name]) => name.toLowerCase() === s)?.[0] || "Overview");
     };
     onHash();
     window.addEventListener("hashchange", onHash);
+    const onLinked = e => {
+      if(e.key===LINK_CHANGED && e.newValue) refresh().catch(e=>E(e.message));
+    };
+    window.addEventListener("storage",onLinked);
+    const requested=q.get("link");
+    const supported=["instagram","youtube","linkedin"].includes(requested);
+    if(supported){requestPlatform(requested);V("Connections");}
     const b =
       q.get("brand") ||
       q.get("brandId") ||
+      intent?.brandId ||
       localStorage.getItem("signal-brand") ||
       "sample";
     if (b === "sample") B(b);
+    let active=true;
     refresh()
-      .then((d) => {
-        B(d.brands.some((x) => x.id === b) ? b : "sample");
-        if (q.has("connected")) location.hash = "connections";
+      .then(async (d) => {
+        if(!active)return;
+        B(d.brands.some((x) => x.id === b) ? b : supported && d.brands.length===1 ? d.brands[0].id : "sample");
+        if(q.has("link_error") || q.has("connectError")){
+          sessionStorage.removeItem(LINK_INTENT);
+          const reason=q.get("connectError");
+          setLinkError(({duplicate:"That account is already linked in Zernio. Check this workspace’s connections or choose another account.",organization:"Please select a LinkedIn Company Page, not a personal profile.",multiple:"Select one social account at a time.",cancelled:"Sign-in was cancelled. No account was imported."})[reason] || "The connection was not completed. Try Connect account again and finish each authorization screen.");
+          history.replaceState(null,"",`/?brand=${encodeURIComponent(b)}#connections`);
+        }
+        if(q.get("zernio")==="connected" && intent && d.zernioReady && d.brands.some(x=>x.id===intent.brandId)){
+          history.replaceState(null,"",`/?brand=${encodeURIComponent(intent.brandId)}#connections`);
+          V("Connections");
+          try {
+            const {url}=await api("connect","POST",{brandId:intent.brandId,platform:intent.platform});
+            location.replace(url);
+          } catch(e) {
+            setLinkError(e.status===402 ? "Zernio needs billing for this API action. You can stay on the free plan: link your account in Zernio and choose Find accounts linked in Zernio." : e.message);
+            requestPlatform(intent.platform);
+          }
+        }else if (q.has("connected")) {
+          sessionStorage.removeItem(LINK_INTENT);
+          history.replaceState(null,"",`/?brand=${encodeURIComponent(b)}#connections`);
+          V("Connections");
+          announceLink(b,intent?.platform);
+          if(intent?.popup)window.close();
+        }
       })
       .catch((e) => E(e.message));
-    return () => window.removeEventListener("hashchange", onHash);
+    return () => {active=false;window.removeEventListener("hashchange", onHash);window.removeEventListener("storage",onLinked)};
   }, []);
   const brand =
       [sampleBrand, ...ws.brands].find((b) => b.id === brandId) || sampleBrand,
@@ -316,12 +352,16 @@ export default function Page() {
           </div>
         )}
         {view === "Connections" ? (
-          <Connections
+          <>{linkError&&<p role="alert" className="info">{linkError} <button className="textBtn" onClick={()=>setLinkError("")}>Dismiss</button></p>}<Connections
+            key={brand.id}
             brand={brand}
             configured={ws.configured}
+            zernioReady={ws.zernioReady}
+            requestedPlatform={requestedPlatform}
+            clearRequested={()=>requestPlatform(null)}
             newBrand={() => F(true)}
             reload={refresh}
-          />
+          /></>
         ) : !account ? (
           <section className="panel blank">
             <Empty>
