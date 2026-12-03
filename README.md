@@ -18,7 +18,15 @@ Use Node.js 22 or later. Run `npm ci`, then `npm run dev`. Open `http://localhos
 
 ## Connect a real account
 
-Deploy privately before connecting client accounts. The hosted app needs a persistent Postgres database (declared by `migrations/`) and its generated Cursor identity helper. Set one stable, high-entropy `SOCIAL_TOKEN_KEY` for encrypted provider credentials. Changing it without migrating existing tokens requires reconnecting those accounts.
+### Sign in with Zernio
+
+Open a real brand (not the sample), select **Connections → Connect account → Sign in with Zernio**, and authorize Signalnote on Zernio’s site. Continue in the same window to authorize the social account you manage. If Zernio displays a “continue to Signalnote” screen, follow it to finish importing. Popup blockers fall back to the current tab. The [Instagram connection shortcut](https://signalnote.apps.grok.bot/?link=instagram#connections) opens the connection dialog in a selected real workspace.
+
+The Zernio login authorizes the Signalnote viewer, not every user of the app. Each brand gets its own Zernio profile. Signalnote never asks for a Zernio password or a social password. This route does not require the owner to register a Meta app. Zernio’s own account limits and any costs apply; Signalnote does not select a paid plan. See [Zernio authentication](https://zernio.com/auth.md) and [hosted account connection](https://docs.zernio.com/connect/get-connect-url).
+
+### Direct platform integrations
+
+The existing direct integrations remain available. Deploy privately before connecting client accounts. The hosted app needs a persistent Postgres database (declared by `migrations/`) and its generated Cursor identity helper. Set one stable, high-entropy `SOCIAL_TOKEN_KEY` for the direct integrations’ encrypted provider credentials. Changing it without migrating existing tokens requires reconnecting those accounts.
 
 Register each callback as **`https://<app-host>/api/oauth/<platform>/callback`**, using `instagram`, `linkedin` or `youtube` for the platform. Configure each connector independently:
 

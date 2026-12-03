@@ -293,6 +293,11 @@ export function Connections({ brand, configured, zernioReady, newBrand, reload, 
               })}>
                 {zernioReady ? "Continue with Zernio" : "Sign in with Zernio"} <ArrowUpRight size={15}/>
               </button>
+              {zernioReady && <button className="textBtn" disabled={busy} onClick={()=>act(async()=>{
+                popup.current=await launchLink({brandId:brand.id,platform:dialog.platform,ready:false,api});
+                D(null);
+                N("Finish authorizing Signalnote in the Zernio window.");
+              })}>Authorize Zernio again</button>}
               {!zernioReady && configured[dialog.platform] && <button className="textBtn" onClick={()=>D({...dialog,direct:true})}>Use direct platform connection instead</button>}
             </>
           )}
