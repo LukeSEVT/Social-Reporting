@@ -65,7 +65,7 @@ export async function sync(owner, rawId, providers) {
   const until = finishedDay(row.platform, start);
   const oldest = shiftDay(until, 1 - initialDays[row.platform]);
   const overlap = row.last_sync && shiftDay(finishedDay(row.platform, row.last_sync), -6);
-  const since = overlap && overlap > oldest && overlap <= until ? overlap : oldest;
+  let since = overlap && overlap > oldest && overlap <= until ? overlap : oldest;
   const postSince = row.platform === 'youtube' ? since : shiftDay(until, -89);
   const guard = [owner, id, lease];
   let message = retryMessage;
@@ -100,7 +100,11 @@ export async function sync(owner, rawId, providers) {
     let result;
     if (row.provider === 'zernio') {
       const key = await getZernioKey(owner);
-      await checkZernioCollection(key,row);
+      const current=await checkZernioCollection(key,row);
+      if(row.platform==='instagram' && current.metadata?.loginMethod==='facebook_login'){
+        const floor=shiftDay(until,-29);
+        if(since<floor)since=floor;
+      }
       result = await collectZernio({key,platform:row.platform,accountId:row.account_id,profileId:row.profile_id,since,until,postSince});
     } else result = await collectNative();
     const {days, posts} = snapshot(row.platform, row, result, since, postSince, until, shiftDay(until,-729), day(Date.now()));

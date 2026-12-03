@@ -48,7 +48,7 @@ test('free workspace can pick a prelinked Instagram instead of upgrading',async(
   });
   await page.goto('/?link=instagram#connections');
   await page.getByRole('button',{name:'Continue with Zernio'}).click();
-  await expect(page.getByRole('alert')).toContainText('billing');
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('billing');
   await page.getByRole('button',{name:'Find accounts linked in Zernio'}).click();
   await page.getByRole('button',{name:'Import Existing account'}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);

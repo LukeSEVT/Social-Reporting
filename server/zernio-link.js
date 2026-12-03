@@ -64,7 +64,7 @@ async function listed(key, profileId, platform) {
     }
     const next = data.pagination?.nextCursor;
     if (!next) return result;
-    if (typeof next !== 'string' || seen.has(next)) throw upstream();
+    if (typeof next !== 'string' || seen.has(next) || seen.size>=19) throw upstream();
     seen.add(next);
     query.set('cursor',next);
   }
@@ -152,6 +152,7 @@ export async function checkZernioCollection(key,row) {
   if (!account || !account.isActive || account.needsReconnection || (row.platform === 'linkedin' && !isOrganization(account))) {
     throw new HttpError(403, 'Reconnect the social account to this brand.');
   }
+  return account;
 }
 
 export async function removeZernio(owner, row) {
