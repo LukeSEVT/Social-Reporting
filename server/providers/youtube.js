@@ -1,9 +1,13 @@
-import { bearer, chunks, interval, isoDay, json, oauth, pages, url } from './shared.js';
+import { bearer, chunks, interval, json, oauth, pages, url } from './shared.js';
 
 const api = (path, params) => url(`https://www.googleapis.com/youtube/v3/${path}`, params);
 const next = (page, previous) => page.nextPageToken ? url(previous, {pageToken: page.nextPageToken}) : null;
 const metricMap = {views: 'value', engagedViews: 'engagedViews', estimatedMinutesWatched: 'watchMinutes',
   likes: 'likes', comments: 'comments', shares: 'shares'};
+// YouTube's reporting day is Pacific (including DST), not UTC.
+const pacificDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
+});
 
 // https://developers.google.com/youtube/analytics/channel_reports#time-based
 // creatorContentType is a DIMENSION, not a supported filter for this report.
@@ -57,7 +61,7 @@ export default {
       headers, next)) {
       for (const item of page.items) {
         const {videoId, videoPublishedAt} = item.contentDetails;
-        if (videoId && videoPublishedAt) videos.set(videoId, {snippet: item.snippet, date: isoDay(videoPublishedAt)});
+        if (videoId && videoPublishedAt) videos.set(videoId, {snippet: item.snippet, date: pacificDate.format(new Date(videoPublishedAt))});
       }
     }
     for (const ids of chunks([...videos.keys()], 50)) {

@@ -14,6 +14,20 @@ const statKeys = { impressionCount: 'value', uniqueImpressionsCount: 'reach', cl
 const metrics = stats => Object.fromEntries(Object.entries(statKeys)
   .filter(([k]) => Number.isFinite(stats[k])).map(([k, v]) => [v, stats[k]]));
 
+async function thumbnail(content, headers) {
+  const asset = content.article?.thumbnail ?? content.multiImage?.images?.[0]?.id ?? content.media?.id;
+  const kind = /^urn:li:(image|video):/.exec(asset)?.[1];
+  if (!kind) return '';
+  try {
+    const data = await json(api(`${kind}s/${encodeURIComponent(asset)}`), {headers});
+    return (kind === 'image' ? data.downloadUrl : data.thumbnail) || '';
+  } catch (error) {
+    // Reading the post need not grant access to its separately permissioned asset.
+    if ([403,404].includes(error.status)) return '';
+    throw error;
+  }
+}
+
 export default {
   ...oauth('LINKEDIN', { authorize: 'https://www.linkedin.com/oauth/v2/authorization',
     token: 'https://www.linkedin.com/oauth/v2/accessToken' }, 'rw_organization_admin r_organization_social'),
@@ -63,7 +77,7 @@ export default {
           const stats = byId.get(id) ?? {impressionCount: 0, likeCount: 0, commentCount: 0};
           if (!Number.isFinite(stats.impressionCount)) continue;
           posts.push({ id, title: p.commentary || content.article?.title || '', date: isoDay(p.publishedAt ?? p.createdAt),
-            url: `https://www.linkedin.com/feed/update/${id}/`, thumbnail: '', type: content.media?.id?.split(':')[2]
+            url: `https://www.linkedin.com/feed/update/${id}/`, thumbnail: await thumbnail(content, headers), type: content.media?.id?.split(':')[2]
               || Object.keys(content)[0] || 'Text', likes: stats.likeCount ?? null, comments: stats.commentCount ?? null,
             ...metrics(stats), scope: 'lifetime' });
         }

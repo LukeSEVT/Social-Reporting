@@ -97,8 +97,10 @@ test('LinkedIn uses approved admin pages, Rest.li daily ranges and separate life
     if (u.pathname.endsWith('/posts')) {
       if (q.start) return {elements:[{id:ugc,createdAt:start,commentary:'Newer'}, {id:'urn:li:share:3',createdAt:0}]};
       assert.equal(q.q,'author');
-      return {elements:[{id:share,createdAt:start,commentary:'Post'}],paging:{links:[{rel:'next',href:'?start=1'}]}};
+      return {elements:[{id:share,createdAt:start,commentary:'Post',content:{media:{id:'urn:li:video:abc'}}}],
+        paging:{links:[{rel:'next',href:'?start=1'}]}};
     }
+    if (u.pathname.includes('/videos/')) return {thumbnail:'https://test.licdn.com/cover.jpg'};
     assert.equal(q.organizationalEntity,org);
     if (q.timeIntervals) {
       assert.equal(q.timeIntervals,`(timeRange:(start:${start},end:${start+172800000}),timeGranularityType:DAY)`);
@@ -111,6 +113,7 @@ test('LinkedIn uses approved admin pages, Rest.li daily ranges and separate life
   const {days, posts} = await providers.linkedin.collect({token, accountId:org, ...when});
   assert.deepEqual(days, [{date:when.since,value:12,clicks:2,likes:-1,shares:1}]);
   assert.deepEqual(posts.map(({id,value,scope}) => [id,value,scope]), [[share,77,'lifetime'],[ugc,0,'lifetime']]);
+  assert.equal(posts[0].thumbnail,'https://test.licdn.com/cover.jpg');
 });
 
 test('YouTube reports Shorts-only activity, including earlier uploads, with actual daily post metrics', async t => {
@@ -123,7 +126,7 @@ test('YouTube reports Shorts-only activity, including earlier uploads, with actu
     if (u.pathname.endsWith('/playlistItems')) {
       const id = q.pageToken ? 'v2' : 'v1';
       return {nextPageToken:q.pageToken ? undefined : 'next',items:[{snippet:{title:id},contentDetails:{
-        videoId:id,videoPublishedAt:'2020-05-01T10:00:00Z'}}]};
+        videoId:id,videoPublishedAt:'2020-05-02T03:00:00Z'}}]};
     }
     assert.equal(q.ids,'channel==ch');
     assert.equal(q.startDate,when.since);
