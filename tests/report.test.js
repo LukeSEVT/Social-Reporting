@@ -4,6 +4,27 @@ import { report, sampleBrand } from '../lib/report.js';
 
 const row = (date, value) => ({ date, value });
 
+// 180 consecutive market days, with distinct values so an off-by-one error
+// in either comparison window changes its total (including across leap day).
+const series = Array.from({ length: 180 }, (_, i) =>
+  row(new Date(Date.UTC(2023, 9, 4 + i)).toISOString().slice(0, 10), i + 1));
+for (const [n, start, total, previous] of [
+  [7, '2024-03-25', 1239, 1190],
+  [30, '2024-03-02', 4965, 4065],
+  [90, '2024-01-02', 12195, 4095],
+]) {
+  test(`${n}-day report ends on the completed day and compares the adjacent ${n} days`, () => {
+    const account = { reportingEnd: '2024-03-31', lastSync: '2024-04-01', days: [...series, row('2024-04-01', 9999)] };
+    const r = report(account, n);
+    assert.deepEqual([r.start, r.end, r.points.length, r.covered, r.total, r.previous],
+      [start, account.reportingEnd, n, n, total, previous]);
+    assert.deepEqual(r.points.map(p => p.previous), series.slice(-2 * n, -n).map(p => p.value));
+
+    const missing = report({ ...account, days: series.filter(d => d.date !== start) }, n);
+    assert.deepEqual([missing.covered, missing.total, missing.previous, missing.change], [n - 1, null, previous, null]);
+  });
+}
+
 test('adjacent equal-length windows align by ordinal day and round percent to tenths', () => {
   const account = { days: [row('2024-03-02', 4), row('2024-02-28', 2), row('2024-03-01', 0), row('2024-02-29', 1)] };
   assert.deepEqual(report(account, 2), {
@@ -62,17 +83,27 @@ test('historical activity on old posts counts; absent metrics are unknown, not z
 });
 
 test('lifetime snapshots are separate from period counters and cannot backfill historical totals', () => {
-  const account = { lastSync: '2024-06-03', posts: [
-    { id: 'lifetime', date: '2024-06-02', scope: 'lifetime', value: 8, likes: 0 },
+  const account = { reportingEnd: '2024-06-03', lastSync: '2024-06-04', days: [row('2024-06-02', 2), row('2024-06-03', 3)], posts: [
+    { id: 'lifetime', date: '2024-06-02', scope: 'lifetime', value: 8, likes: 0, clicks: 4, comments: null },
     { id: 'unknown-range', date: '2024-06-02', scope: 'period', value: 50 },
     { id: 'range', date: '2024-05-01', scope: 'period', value: 3, periodStart: '2024-06-02', periodEnd: '2024-06-03' },
   ] };
   const current = report(account, 2);
-  assert.equal(current.total, null);
+  assert.equal(current.total, 5);
   assert.deepEqual(current.posts.map(p => [p.id, p.scope, p.value]), [
     ['range', 'period', 3], ['unknown-range', 'period', null], ['lifetime', 'lifetime', 8],
   ]);
-  assert.equal(report(account, 1, '2024-06-02').posts.find(p => p.id === 'lifetime').value, null);
+  const lifetime = (a, end) => report(a, 2, end).posts.find(p => p.id === 'lifetime');
+  const historical = lifetime(account, account.reportingEnd);
+  assert.deepEqual([historical.value, historical.likes, historical.comments, historical.clicks], [null, null, null, null]);
+  // An individual observation can predate the sync, e.g. a retained snapshot.
+  const observed = { ...account, posts: [{ ...account.posts[0], asOf: '2024-06-03' }] };
+  assert.equal(lifetime(observed, '2024-06-03').value, 8);
+  assert.equal(lifetime(observed, '2024-06-02').value, null);
+  const undated = { ...account, lastSync: null, posts: [null, account.posts[0]] };
+  assert.equal(lifetime(undated).likes, 0);
+  assert.equal(lifetime(undated).comments, null);
+  assert.equal(lifetime(undated, account.reportingEnd).value, null);
 });
 
 test('sample covers complete year-over-year comparisons, with rising but variable traffic', () => {
@@ -85,5 +116,16 @@ test('sample covers complete year-over-year comparisons, with rising but variabl
     assert.ok(r.total > r.previous && r.points.some((p, i) => i && p.value < r.points[i - 1].value));
     assert.ok(r.posts.some(p => p.date < r.start && p.value > 0 && p.scope === 'period'));
     assert.ok(r.posts.every(p => /^\/thumbs\/[1-6]\.svg$/.test(p.thumbnail)));
+    const extras = { instagram: ['reach'], linkedin: ['clicks', 'shares'], youtube: ['engagedViews', 'watchMinutes'] }[account.platform];
+    for (const field of extras) {
+      assert.ok(account.days.every(d => Number.isInteger(d[field]) && d[field] >= 0));
+      assert.ok(new Set(account.days.map(d => d[field])).size > 1);
+    }
+    if (account.platform === 'youtube') {
+      assert.ok(r.posts.every(p => p.type === 'Short' && p.scope === 'period'));
+    } else {
+      assert.ok(new Set(r.posts.map(p => p.type)).size > 1);
+      assert.ok(r.posts.some(p => p.scope === 'lifetime' && p.value > 0));
+    }
   }
 });
