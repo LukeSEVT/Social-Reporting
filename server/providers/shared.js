@@ -4,6 +4,10 @@ export async function json(url, options = {}) {
   if (!res.ok) {
     const error = new Error(`${new URL(url).hostname} returned HTTP ${res.status}`);
     error.status = res.status;
+    if (res.status === 429) {
+      const seconds = Number(res.headers.get('retry-after'));
+      if (Number.isFinite(seconds) && seconds > 0) error.retryAfter = seconds;
+    }
     if (res.status === 400) {
       // Graph uses HTTP 400 for unavailable media insights AND expired tokens.
       // Keep only the numeric error code, never the body or a provider message.

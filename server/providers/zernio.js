@@ -1,4 +1,5 @@
 import { DAY, interval, isoDay, json, url } from './shared.js';
+import {setTimeout as delay} from 'node:timers/promises';
 
 const API = 'https://zernio.com/api/v1/';
 const maxPostPages = 30;
@@ -104,8 +105,16 @@ export async function collectZernio({key, platform, accountId, profileId, since,
   if ((end - postStart) / DAY > 366) throw new RangeError('Zernio publication window exceeds 366 days');
   if (platform === 'linkedin' && (end - start) / DAY > 365) throw new RangeError('LinkedIn insights window exceeds 365 days');
   const deadline = AbortSignal.timeout(145_000);
-  const read = (path, params) => json(url(API + path, params), {headers: {Authorization: `Bearer ${key}`},
-    signal: AbortSignal.any([deadline, AbortSignal.timeout(25_000)])});
+  const read = async (path, params) => {
+    for(let attempt=0;;attempt++){
+      try{return await json(url(API + path, params), {headers: {Authorization: `Bearer ${key}`},
+        signal: AbortSignal.any([deadline, AbortSignal.timeout(25_000)])});}
+      catch(error){
+        if(error.status!==429 || attempt>=2 || error.retryAfter>30)throw error;
+        await delay((error.retryAfter || 1)*1000,undefined,{signal:deadline});
+      }
+    }
+  };
   const days = platform === 'instagram' ? await instagramDays(read, accountId, start, end)
     : await linkedinDays(read, accountId, since, until);
   const posts = await publications(read, {accountId, profileId, platform, postSince, until});

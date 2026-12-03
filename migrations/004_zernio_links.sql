@@ -8,7 +8,6 @@ ALTER TABLE connections
   ADD CHECK ((provider='native' AND token_box IS NOT NULL AND profile_id IS NULL)
           OR (provider='zernio' AND token_box IS NULL AND profile_id IS NOT NULL)),
   ADD FOREIGN KEY (owner,brand_id,profile_id) REFERENCES brands(owner,id,zernio_profile_id),
-  DROP CONSTRAINT connections_owner_brand_id_platform_account_id_key,
   ADD UNIQUE (owner,brand_id,platform,provider,account_id);
 
 CREATE TABLE zernio_link_flows (
