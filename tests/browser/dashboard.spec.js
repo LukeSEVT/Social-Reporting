@@ -45,4 +45,18 @@ test.describe('mobile',()=>{
     await page.getByRole('group',{name:/Daily performance/}).tap();
     await expect(page.getByRole('status')).toContainText('views');
   });
+  test('a long real workspace fits, stays empty and exposes setup per provider',async({page})=>{
+    const name='A'.repeat(90)+String(Date.now()).slice(-10);
+    await page.goto('/#connections');
+    await page.getByRole('button',{name:'Create workspace',exact:true}).click();
+    await page.getByLabel('Brand name').fill(name);
+    await page.getByRole('dialog').getByRole('button',{name:'Create workspace'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('button',{name:'Connection setup'}).first().click();
+    await expect(page.getByRole('dialog')).toContainText('Instagram');
+    await page.getByRole('button',{name:'Got it'}).click();
+    await page.getByRole('link',{name:'Overview',exact:true}).click();
+    await expect(page.getByText('Connect your first social account to see performance here.')).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+  });
 });
