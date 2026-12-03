@@ -7,7 +7,7 @@ import { Modal } from "./content";
 export async function api(path, method = "GET", body) {
   const res = await fetch("/api/" + path, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : {},
+    headers: body ? { "Content-Type": "application/json", "X-Signalnote-Origin": window.location.origin } : {},
     ...(body ? { body: JSON.stringify(body) } : {}),
     cache: "no-store",
   });

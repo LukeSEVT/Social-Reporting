@@ -97,6 +97,24 @@ test('signed-in persons, same-origin mutations, input validation and private res
   assert.equal((await req('oauth/select','POST',new URLSearchParams({ticket:'x'.repeat(65536)}))).status,413);
 });
 
+test('workspace creation and OAuth use the public origin behind a rewritten host',async () => {
+  const {req} = harness();
+  const publicOrigin='https://signalnote.apps.grok.bot';
+  const headers={host:'runtime.internal',origin:publicOrigin,'sec-fetch-site':'same-origin'};
+  const created=await req('brands','POST',{name:'Gateway workspace'},{headers});
+  assert.equal(created.status,201);
+  const {id:brandId}=await created.json();
+  const connect=await req('connect','POST',{brandId,platform:'youtube'},{headers});
+  assert.equal(new URL((await connect.json()).url).searchParams.get('redirectUri'),`${publicOrigin}/api/oauth/youtube/callback`);
+  const fallback=await handle(new Request('https://runtime.internal/api/brands',{method:'POST',
+    headers:{'content-type':'application/json','x-signalnote-origin':publicOrigin},body:JSON.stringify({name:'Gateway fallback'})}),
+    'brands',{},async()=>({sub:'fallback-test',stage:'production',kind:'person'}));
+  assert.equal(fallback.status,201);
+  for(const origin of ['null','https://other.apps.grok.bot','https://signalnote.apps.grok.bot.invalid']){
+    assert.equal((await req('brands','POST',{name:'Rejected'},{headers:{...headers,origin,'x-signalnote-origin':publicOrigin,'x-forwarded-host':'other.apps.grok.bot'}})).status,403);
+  }
+});
+
 test('brand uniqueness is atomic, owner-scoped, reserved for the sample, and stage-isolated',async () => {
   const {req} = harness();
   for (const name of ['  FORMA STUDIO  ','Forma Studio','forma  studio']) {

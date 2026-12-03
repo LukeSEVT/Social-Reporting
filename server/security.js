@@ -34,7 +34,17 @@ export function safeUrl(raw, platform, kind = 'profile') {
 }
 
 export function browserOrigin(request) {
-  const raw = request.headers.get('origin');
+  // The publishing gateway may forward the upstream host, not the public one.
+  // Pin the exact app origin; sibling apps and forwarded-host claims aren't trusted.
+  const published = 'https://signalnote.apps.grok.bot';
+  const site = request.headers.get('sec-fetch-site');
+  if (site === 'cross-site' || site === 'same-site') {
+    throw new HttpError(403, 'A same-origin browser request is required.');
+  }
+  // JSON clients also send a non-simple header, which another origin cannot
+  // supply without a successful CORS preflight. Never override a present Origin.
+  const raw = request.headers.get('origin') ?? request.headers.get('x-signalnote-origin');
+  if (raw === published) return published;
   if (raw) {
     try {
       const url = new URL(raw);
