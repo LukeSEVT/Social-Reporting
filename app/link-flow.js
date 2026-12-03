@@ -17,7 +17,7 @@ export async function launchLink({ brandId, platform, ready, api }) {
     target.sessionStorage.setItem(LINK_INTENT, JSON.stringify(intent));
     const {url} = ready
       ? await api("connect", "POST", {brandId, platform})
-      : await api("zernio/auth/start", "POST", {});
+      : await api("zernio/auth/start", "POST", {brandId, platform});
     if (target.closed) throw Error("The connection window was closed. Select Connect account to try again.");
     target.location.replace(url);
     return popup;

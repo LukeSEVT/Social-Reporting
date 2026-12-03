@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sql } from './db.js';
-import { digest, HttpError, keyReady, newNonce, open, seal } from './security.js';
+import { digest, HttpError, jsonId, keyReady, newNonce, open, seal } from './security.js';
 
 // Pinned from https://zernio.com/.well-known/oauth-authorization-server.
 const issuer = 'https://zernio.com';
@@ -94,15 +94,23 @@ async function registeredClient(uri) {
   throw unavailable();
 }
 
-export async function startZernioAuth(owner, origin) {
+export async function startZernioAuth(owner, origin, {brandId, platform} = {}) {
   checkOwner(owner);
+  let link;
+  if (brandId !== undefined || platform !== undefined) {
+    if (!['instagram','linkedin'].includes(platform)) throw new HttpError(400, 'Unknown platform.');
+    if (!(await sql('select 1 from brands where owner=$1 and id=$2',[owner,jsonId(brandId)])).length) {
+      throw new HttpError(404, 'Brand not found.');
+    }
+    link = {brandId, platform};
+  }
   const uri = redirect(origin), client = await registeredClient(uri);
   const state = newNonce(), verifier = newNonce(), hash = digest(state);
   await sql(`insert into ${owners} (owner,state_hash,verifier,pending_client,redirect_uri,state_until)
     values ($1,$2,$3,$4,$5,now()+interval '10 minutes') on conflict (owner) do update set
     state_hash=excluded.state_hash,verifier=excluded.verifier,pending_client=excluded.pending_client,
     redirect_uri=excluded.redirect_uri,state_until=excluded.state_until`,
-  [owner,hash,pack(verifier, `zernio:pkce:${owner}:${hash}`),client,uri]);
+  [owner,hash,pack(link ? {verifier,link} : verifier, `zernio:pkce:${owner}:${hash}`),client,uri]);
   const params = new URLSearchParams({ client_id: client, redirect_uri: uri, response_type: 'code', scope, state,
     code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') });
   return { url: `${issuer}/oauth/authorize?${params}` };
@@ -132,10 +140,11 @@ export async function finishZernioAuth(owner, params) {
     and verifier=$3 and state_until>now() returning owner`, [owner,hash,pending.verifier]);
   if (!claimed.length) throw superseded();
   if (params.has('error') || !field(code)) throw new HttpError(400, 'Zernio sign-in was not completed.');
+  const savedFlow = unpack(pending.verifier, `zernio:pkce:${owner}:${hash}`);
   let data;
   try {
     data = await tokenPost({ grant_type: 'authorization_code', client_id: pending.pending_client,
-      redirect_uri: pending.redirect_uri, code, code_verifier: unpack(pending.verifier, `zernio:pkce:${owner}:${hash}`) });
+      redirect_uri: pending.redirect_uri, code, code_verifier: savedFlow.verifier ?? savedFlow });
   } catch (err) {
     if (err.code === 'invalid_client') await sql(`delete from ${clients} where redirect_uri=$1 and client_id=$2`,
       [pending.redirect_uri,pending.pending_client]);
@@ -149,7 +158,7 @@ export async function finishZernioAuth(owner, params) {
   if (!saved.length && !(await sql(`select owner from ${owners} where owner=$1 and token_box=$2`, [owner,box])).length) {
     throw superseded();
   }
-  return true;
+  return savedFlow.link ? {...savedFlow.link, origin:new URL(pending.redirect_uri).origin} : true;
 }
 
 export async function hasZernioKey(owner) {

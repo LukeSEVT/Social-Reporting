@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from './db.js';
-import { digest, HttpError, newNonce } from './security.js';
+import { digest, HttpError, newNonce, safeUrl } from './security.js';
 import { getZernioKey } from './zernio-auth.js';
 
 // https://docs.zernio.com/guides/connecting-accounts (standard hosted flow)
@@ -77,11 +77,11 @@ export async function beginZernio(owner, brand, platform, origin) {
   const state = newNonce();
   const redirect = new URL('/api/zernio/connect/callback',origin);
   redirect.searchParams.set('link',state);
-  const query = new URLSearchParams({profileId,redirect_url:redirect.href,welcome:'true',brandName:'Signalnote',scopes:'analytics'});
+  const query = new URLSearchParams({profileId,redirect_url:redirect.href,welcome:platform==='instagram'?'false':'true',brandName:'Signalnote',scopes:'analytics'});
   const data = await request(key, `/connect/${platform}?${query}`);
   let url;
   try { url = new URL(data.authUrl); } catch { throw upstream(); }
-  if (url.origin !== 'https://zernio.com' || url.username || url.password) throw upstream();
+  if (url.username || url.password || (url.origin !== 'https://zernio.com' && !safeUrl(url.href,platform,'auth'))) throw upstream();
 
   // Starting over (e.g. after closing a popup) invalidates the previous
   // attempt for that platform only. No raw bearer or browser nonce is stored.
