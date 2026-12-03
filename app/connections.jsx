@@ -1,8 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ArrowUpRight, Link2, Plus, RefreshCw, Unplug } from "lucide-react";
 import { META, Platform, dateText } from "./ui";
 import { Modal } from "./content";
+import {launchLink, LINK_CHANGED} from "./link-flow";
 
 export async function api(path, method = "GET", body) {
   const res = await fetch("/api/" + path, {
@@ -63,13 +64,40 @@ export function BrandForm({ onClose, onCreated }) {
     </Modal>
   );
 }
-export function Connections({ brand, configured, newBrand, reload }) {
+export function Connections({ brand, configured, zernioReady, newBrand, reload, requestedPlatform, clearRequested }) {
   const sample = brand.id === "sample",
     [dialog, D] = useState(null),
     [url, U] = useState(""),
     [busy, B] = useState(false),
     [err, E] = useState(""),
     [note, N] = useState("");
+  const popup = useRef(null);
+  useEffect(()=>{
+    if(!sample && requestedPlatform && META[requestedPlatform]){
+      D({platform:requestedPlatform});
+      clearRequested();
+      const current=new URL(location.href);
+      current.searchParams.delete("link");
+      history.replaceState(null,"",current.pathname+current.search+"#connections");
+    }
+  },[sample,requestedPlatform,clearRequested]);
+  useEffect(()=>{
+    const changed = e => {
+      if(e.key!==LINK_CHANGED || !e.newValue) return;
+      try { if(JSON.parse(e.newValue).brandId!==brand.id) return } catch { return }
+      popup.current=null;
+      N("Connection completed. Check the sync status below.");
+    };
+    const timer=setInterval(()=>{
+      if(popup.current?.closed){
+        popup.current=null;
+        reload().catch(e=>E(e.message));
+        N("Connection window closed. Check your linked accounts below.");
+      }
+    },900);
+    window.addEventListener("storage",changed);
+    return ()=>{clearInterval(timer);window.removeEventListener("storage",changed)};
+  },[brand.id,reload]);
   const act = async (fn) => {
     B(true);
     E("");
@@ -177,7 +205,7 @@ export function Connections({ brand, configured, newBrand, reload }) {
                   }}
                 >
                   <Plus size={14} />
-                  {configured[p] ? "Connect account" : "Connection setup"}
+          Connect account
                 </button>
               )}
             </div>
@@ -222,7 +250,7 @@ export function Connections({ brand, configured, newBrand, reload }) {
                 Disconnect
               </button>
             </>
-          ) : configured[dialog.platform] ? (
+          ) : dialog.direct && configured[dialog.platform] ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -255,20 +283,17 @@ export function Connections({ brand, configured, newBrand, reload }) {
             </form>
           ) : (
             <>
-              <p>
-                This connector isn’t configured yet. A workspace owner must
-                configure its OAuth app before you can sign in.
-              </p>
-              <p className="muted">
-                {dialog.platform === "linkedin"
-                  ? "LinkedIn requires approved Community Management access for Company Page reporting."
-                  : dialog.platform === "instagram"
-                    ? "Instagram requires a professional account and approved insights permissions for external clients."
-                    : "YouTube requires an OAuth client with the Data and Analytics APIs enabled."}
-              </p>
-              <button className="btn" onClick={() => D(null)}>
-                Got it
+              <p>{zernioReady ? "Choose the social account you manage in Zernio’s secure connection window." : "Sign in to your Zernio account, then authorize the social account you want to report on. You won’t enter a password in Signalnote."}</p>
+              <p className="muted">{dialog.platform==="instagram"?"Use an Instagram Business or Creator account.":dialog.platform==="linkedin"?"Choose a Company Page you administer, not a personal profile.":"Choose a channel you manage. Only identifiable Shorts appear in Shorts reports."} Available history depends on what the platform returns.</p>
+              <button className="btn primary" disabled={busy} onClick={()=>act(async()=>{
+                const child=await launchLink({brandId:brand.id,platform:dialog.platform,ready:zernioReady,api});
+                popup.current=child;
+                D(null);
+                if(child) N("Finish signing in in the connection window. Your accounts will refresh here when you return.");
+              })}>
+                {zernioReady ? "Continue with Zernio" : "Sign in with Zernio"} <ArrowUpRight size={15}/>
               </button>
+              {!zernioReady && configured[dialog.platform] && <button className="textBtn" onClick={()=>D({...dialog,direct:true})}>Use direct platform connection instead</button>}
             </>
           )}
           {err && (
