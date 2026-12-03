@@ -16,7 +16,9 @@ for (const blocked of [false,true]) test(`Zernio sign-in to first import (${bloc
     ready=true;return route.fulfill({contentType:'text/html',body:`<a href="${baseURL}/api/zernio/auth/callback?code=test">Authorize Signalnote</a>`});
   });
   await context.route('**/api/zernio/auth/callback?code=test',route=>{
-    connects++;return route.fulfill({status:303,headers:{location:'https://www.instagram.com/oauth/authorize'}});
+    // Use a fresh navigation so Playwright can intercept the external page.
+    // The router journey test verifies the actual 303 and Location header.
+    connects++;return route.fulfill({contentType:'text/html',body:`<script>location.replace('https://www.instagram.com/oauth/authorize')</script>`});
   });
   await context.route('https://www.instagram.com/oauth/authorize',route=>{
     linked=true;return route.fulfill({contentType:'text/html',body:`<a href="${baseURL}/?brand=${brand.id}&connected=1#connections">Finish connecting</a>`});
