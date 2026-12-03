@@ -289,7 +289,7 @@ export function Connections({ brand, configured, zernioReady, newBrand, reload, 
             <p>Zernio reports channel-wide views, not Shorts-only analytics. To report on Shorts, configure Signalnote’s direct YouTube connector. No Zernio connection is needed for this channel.</p>
           ) : (
             <>
-              <p>{zernioReady ? "Choose the social account you manage in Zernio’s secure connection window." : "Sign in to your Zernio account, then authorize the social account you want to report on. You won’t enter a password in Signalnote."}</p>
+              <p>{zernioReady ? `Zernio is already authorized. Continue to ${META[dialog.platform].name} to approve access to your account.` : `Authorize Zernio once for this workspace. You’ll then continue to ${META[dialog.platform].name} to approve access to your account.`}</p>
               <p className="muted">{dialog.platform==="instagram"?"Use an Instagram Business or Creator account.":dialog.platform==="linkedin"?"Choose a Company Page you administer, not a personal profile.":"Choose a channel you manage. Only identifiable Shorts appear in Shorts reports."} Available history depends on what the platform returns.</p>
               <button className="btn primary" disabled={busy} onClick={()=>act(async()=>{
                 const child=await launchLink({brandId:brand.id,platform:dialog.platform,ready:zernioReady,api});
@@ -297,7 +297,7 @@ export function Connections({ brand, configured, zernioReady, newBrand, reload, 
                 D(null);
                 if(child) N("Finish signing in in the connection window. Your accounts will refresh here when you return.");
               })}>
-                {zernioReady ? "Continue with Zernio" : "Sign in with Zernio"} <ArrowUpRight size={15}/>
+                {zernioReady ? `Continue to ${META[dialog.platform].name}` : "Sign in with Zernio"} <ArrowUpRight size={15}/>
               </button>
               {zernioReady && <button className="textBtn" disabled={busy} onClick={()=>act(async()=>{
                 popup.current=await launchLink({brandId:brand.id,platform:dialog.platform,ready:false,api});

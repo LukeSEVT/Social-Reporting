@@ -9,16 +9,18 @@ for (const blocked of [false,true]) test(`Zernio sign-in to first import (${bloc
     days:Array.from({length:30},(_,i)=>({date:new Date(Date.UTC(2026,10,3+i)).toISOString().slice(0,10),value:12})),posts:[]
   }]:[]}]}}));
   await context.route('**/api/zernio/auth/start',route=>{
+    expect(route.request().postDataJSON()).toEqual({brandId:brand.id,platform:'instagram'});
     starts++;return route.fulfill({json:{url:'https://zernio.test/consent'}});
   });
   await context.route('https://zernio.test/consent',route=>{
-    ready=true;return route.fulfill({contentType:'text/html',body:`<a href="${baseURL}/?zernio=connected#connections">Authorize Signalnote</a>`});
+    ready=true;return route.fulfill({contentType:'text/html',body:`<a href="${baseURL}/api/zernio/auth/callback?code=test">Authorize Signalnote</a>`});
   });
-  await context.route('**/api/connect',route=>{
-    expect(route.request().postDataJSON()).toEqual({brandId:brand.id,platform:'instagram'});
-    connects++;return route.fulfill({json:{url:'https://zernio.test/social',managed:true}});
+  await context.route('**/api/zernio/auth/callback?code=test',route=>{
+    // Use a fresh navigation so Playwright can intercept the external page.
+    // The router journey test verifies the actual 303 and Location header.
+    connects++;return route.fulfill({contentType:'text/html',body:`<script>location.replace('https://www.instagram.com/oauth/authorize')</script>`});
   });
-  await context.route('https://zernio.test/social',route=>{
+  await context.route('https://www.instagram.com/oauth/authorize',route=>{
     linked=true;return route.fulfill({contentType:'text/html',body:`<a href="${baseURL}/?brand=${brand.id}&connected=1#connections">Finish connecting</a>`});
   });
   if(blocked)await page.addInitScript(()=>window.open=()=>null);
@@ -47,7 +49,7 @@ test('free workspace can pick a prelinked Instagram instead of upgrading',async(
     imported=true;return route.fulfill({json:{id:'import-ig',brandId:brand.id}});
   });
   await page.goto('/?link=instagram#connections');
-  await page.getByRole('button',{name:'Continue with Zernio'}).click();
+  await page.getByRole('button',{name:'Continue to Instagram'}).click();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('billing');
   await page.getByRole('button',{name:'Find accounts linked in Zernio'}).click();
   await page.getByRole('button',{name:'Import Existing account'}).click();

@@ -3,7 +3,7 @@ import { browserOrigin, cronAuthorized, HttpError, platforms } from './security.
 import { begin, choose, createBrand, disconnect, exchange, workspace } from './workspace.js';
 import { scheduledSync, sync } from './sync.js';
 import { startZernioAuth, finishZernioAuth } from './zernio-auth.js';
-import { finishZernio } from './zernio-link.js';
+import { beginZernio, finishZernio } from './zernio-link.js';
 import { listImportable, importAccount } from './zernio-import.js';
 
 const headers = {
@@ -73,7 +73,7 @@ export async function handle(request, path, providers, identify = requireIdentit
     // untouched so existing rows and credential encryption contexts still work.
     if (!['production','preview'].includes(viewer.stage)) throw new HttpError(403, 'Invalid identity stage.');
     const owner = viewer.stage === 'preview' ? `preview:${viewer.sub}` : viewer.sub;
-    if (method === 'POST' && path === 'zernio/auth/start') return json(await startZernioAuth(owner,origin));
+    if (method === 'POST' && path === 'zernio/auth/start') return json(await startZernioAuth(owner,origin,request.body ? await body(request) : {}));
     if (method === 'POST' && path === 'zernio/import/options') return json(await listImportable(owner,await body(request)));
     if (method === 'POST' && path === 'zernio/import') {
       const imported=await importAccount(owner,await body(request));
@@ -82,7 +82,16 @@ export async function handle(request, path, providers, identify = requireIdentit
       return json(imported,201);
     }
     if (method === 'GET' && (path === 'zernio/auth/callback' || path === 'oauth/zernio/callback')) {
-      await finishZernioAuth(owner,new URL(request.url).searchParams);
+      const flow = await finishZernioAuth(owner,new URL(request.url).searchParams);
+      if (flow.brandId) {
+        try {
+          const {url} = await beginZernio(owner,flow.brandId,flow.platform,flow.origin);
+          return redirect(url);
+        } catch (err) {
+          const query = new URLSearchParams({brand:flow.brandId,link:flow.platform,connectError:err.status===402?'limit':'socialStart'});
+          return redirect(`/?${query}#connections`);
+        }
+      }
       return redirect('/?zernio=connected#connections');
     }
     if (method === 'GET' && path === 'zernio/connect/callback') {

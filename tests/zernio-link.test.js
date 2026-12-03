@@ -49,7 +49,7 @@ async function setup(t) {
     }
     if (path.startsWith('/connect/')) {
       assert.equal(u.searchParams.get('scopes'),'analytics');
-      assert.equal(u.searchParams.get('welcome'),'true');
+      assert.equal(u.searchParams.get('welcome'),path.endsWith('/instagram')?'false':'true');
       s.callback = new URL(u.searchParams.get('redirect_url'));
       s.profile = u.searchParams.get('profileId');
       return Response.json({authUrl:s.authUrl});

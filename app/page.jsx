@@ -151,7 +151,7 @@ export default function Page() {
         if(q.has("link_error") || q.has("connectError")){
           sessionStorage.removeItem(LINK_INTENT);
           const reason=q.get("connectError");
-          setLinkError(({duplicate:"That account is already linked in Zernio. Check this workspace’s connections or choose another account.",organization:"Please select a LinkedIn Company Page, not a personal profile.",multiple:"Select one social account at a time.",cancelled:"Sign-in was cancelled. No account was imported."})[reason] || "The connection was not completed. Try Connect account again and finish each authorization screen.");
+          setLinkError(({limit:"Zernio is authorized, but its plan or account limit blocked a new connection. Link the account in Zernio, then choose Find accounts linked in Zernio.",socialStart:"Zernio is authorized, but the social sign-in page could not be opened. Try again from Connections.",duplicate:"That account is already linked in Zernio. Check this workspace’s connections or choose another account.",organization:"Please select a LinkedIn Company Page, not a personal profile.",multiple:"Select one social account at a time.",cancelled:"Sign-in was cancelled. No account was imported."})[reason] || "The connection was not completed. Try Connect account again and finish each authorization screen.");
           history.replaceState(null,"",`/?brand=${encodeURIComponent(b)}#connections`);
         }
         if(q.get("zernio")==="connected" && intent && d.zernioReady && d.brands.some(x=>x.id===intent.brandId)){
