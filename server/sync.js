@@ -2,9 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sql } from './db.js';
 import { HttpError, jsonId, open, safeUrl, seal } from './security.js';
-import { context } from './workspace.js';
+import { context, finishedDay, shiftDay } from './workspace.js';
 
-const DAY = 86400000;
 const day = t => new Date(t).toISOString().slice(0, 10);
 const dateKey = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) && day(Date.parse(v)) === v;
 const initialDays = {instagram: 89, linkedin: 364, youtube: 730};
@@ -22,23 +21,25 @@ function mergeDays(old, fresh, floor, until) {
   return [...rows.values()].sort((a,b) => a.date.localeCompare(b.date));
 }
 
-function snapshot(platform, prior, result, since, until, floor) {
+function snapshot(platform, prior, result, since, postSince, until, floor, observedDay) {
   if (!Array.isArray(result?.days) || !Array.isArray(result?.posts)) throw new Error('Invalid collection');
   // Keep history outside the re-fetched interval, including per-post points.
   // Missing coverage is never expanded into zero-filled days.
   const outside = row => row.date < since || row.date > until;
-  const days = mergeDays(prior.days.filter(outside), result.days, floor, until);
-  const posts = new Map(prior.posts.filter(p => p.date >= floor || p.daily?.some(d => d.date >= floor)).map(p => [p.id, p]));
+  const priorEnd = prior.previous_end || (prior.last_sync ? finishedDay(platform,prior.last_sync) : until);
+  const days = mergeDays(prior.days.filter(p => p.date <= priorEnd && outside(p)), result.days, floor, until);
+  const posts = new Map(prior.posts.filter(p => p.date <= priorEnd && (p.date >= floor || p.daily?.some(d => d.date >= floor))).map(p => [p.id, p]));
   for (const [k,p] of posts) {
-    if (p.daily) posts.set(k, {...p, daily: p.daily.filter(d => outside(d) && d.date >= floor)});
-    else if (!outside(p)) posts.delete(k);
+    if (p.date > until) posts.delete(k);
+    else if (p.daily) posts.set(k, {...p, daily: p.daily.filter(d => d.date <= priorEnd && d.date < since && d.date >= floor)});
+    else if (p.date >= (p.scope === 'lifetime' ? postSince : since)) posts.delete(k);
   }
   for (const p of result.posts) {
-    if (!p || p.id == null || !dateKey(p.date) || !['lifetime', 'period'].includes(p.scope)) continue;
+    if (!p || p.id == null || !dateKey(p.date) || p.date > until || !['lifetime', 'period'].includes(p.scope)) continue;
     const id = String(p.id);
     const row = {id, title: String(p.title || ''), date: p.date, type: String(p.type || ''),
       url: safeUrl(p.url, platform), thumbnail: safeUrl(p.thumbnail, platform, 'media'),
-      scope: p.scope, asOf: until};
+      scope: p.scope, asOf: p.scope === 'lifetime' ? observedDay : until};
     for (const k of ['value','likes','comments']) row[k] = Number.isFinite(p[k]) ? p[k] : null;
     if (Array.isArray(p.daily)) row.daily = mergeDays(posts.get(id)?.daily || [], p.daily, floor, until);
     else if (p.scope === 'period') Object.assign(row, {periodStart: since, periodEnd: until});
@@ -51,7 +52,8 @@ export async function sync(owner, rawId, providers) {
   const id = jsonId(rawId);
   const lease = randomUUID();
   const [row] = await sql(`update connections set lease_id=$3,lease_until=now()+interval '6 minutes'
-    where owner=$1 and id=$2 and (lease_until is null or lease_until < now()) returning *`, [owner,id,lease]);
+    where owner=$1 and id=$2 and (lease_until is null or lease_until < now()) returning *,
+    to_char(intended_end,'YYYY-MM-DD') as previous_end`, [owner,id,lease]);
   if (!row) {
     const exists = await sql('select 1 from connections where owner=$1 and id=$2', [owner,id]);
     throw new HttpError(exists.length ? 409 : 404, exists.length ? 'A sync is already running.' : 'Connection not found.');
@@ -59,10 +61,11 @@ export async function sync(owner, rawId, providers) {
   const aad = context(owner, row.brand_id, row.platform);
   const adapter = providers[row.platform];
   const start = Date.now();
-  const until = day(start);
-  const oldest = day(start - (initialDays[row.platform] - 1) * DAY);
-  const overlap = row.last_sync && day(+new Date(row.last_sync) - 6 * DAY);
+  const until = finishedDay(row.platform, start);
+  const oldest = shiftDay(until, 1 - initialDays[row.platform]);
+  const overlap = row.last_sync && shiftDay(finishedDay(row.platform, row.last_sync), -6);
   const since = overlap && overlap > oldest && overlap <= until ? overlap : oldest;
+  const postSince = row.platform === 'youtube' ? since : shiftDay(until, -89);
   const guard = [owner, id, lease];
   let message = retryMessage;
   try {
@@ -81,7 +84,7 @@ export async function sync(owner, rawId, providers) {
     };
     const expiring = token.expires_at && token.expires_at < start + 5 * 60000;
     if (expiring) await refresh();
-    const collect = () => adapter.collect({token, accountId:row.account_id, since, until});
+    const collect = () => adapter.collect({token, accountId:row.account_id, since, postSince, until});
     let result;
     try { result = await collect(); }
     catch (err) {
@@ -90,10 +93,10 @@ export async function sync(owner, rawId, providers) {
       else throw err;
       result = await collect();
     }
-    const {days, posts} = snapshot(row.platform, row, result, since, until, day(start - 729 * DAY));
-    const done = await sql(`update connections set days=$4::jsonb, posts=$5::jsonb, last_sync=now(),
+    const {days, posts} = snapshot(row.platform, row, result, since, postSince, until, shiftDay(until,-729), day(Date.now()));
+    const done = await sql(`update connections set days=$4::jsonb, posts=$5::jsonb, last_sync=now(), intended_end=$6::date,
       sync_error=null,lease_id=null,lease_until=null where owner=$1 and id=$2 and lease_id=$3 returning id`,
-      [...guard, JSON.stringify(days), JSON.stringify(posts)]);
+      [...guard, JSON.stringify(days), JSON.stringify(posts), until]);
     if (!done.length) throw new HttpError(409, 'Connection changed during sync.');
     return {ok:true};
   } catch (err) {

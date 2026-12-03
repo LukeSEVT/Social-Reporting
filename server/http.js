@@ -12,8 +12,8 @@ const unavailable = () => { throw new HttpError(404, 'Not found.'); };
 
 function selection({ticket,choices}) {
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Choose an account · Folio</title><style>body{font:1rem/1.6 system-ui;color:#172125;background:#faf9f6;margin:0}main{max-width:36rem;margin:10vh auto;padding:2rem}select,button{display:block;font:inherit;margin:1rem 0;padding:.6rem;max-width:100%}button{background:#193f37;color:white;border:0;border-radius:.4rem;padding:.65rem 1.4rem}a{color:#193f37}</style>
-<main><p>Folio / Connections</p><h1>Choose an account</h1><p>Select the account you want to add to this brand.</p>
+<title>Choose an account · Signalnote</title><style>body{font:1rem/1.6 system-ui;color:#172125;background:#faf9f6;margin:0}main{max-width:36rem;margin:10vh auto;padding:2rem}select,button{display:block;font:inherit;margin:1rem 0;padding:.6rem;max-width:100%}button{background:#193f37;color:white;border:0;border-radius:.4rem;padding:.65rem 1.4rem}a{color:#193f37}</style>
+<main><p>Signalnote / Connections</p><h1>Choose an account</h1><p>Select the account you want to add to this brand.</p>
 <form action="/api/oauth/select" method="post"><input type="hidden" name="ticket" value="${escape(ticket)}">
 <label for="account">Authorized account</label><select required name="account" id="account">${choices.map(a =>
     `<option value="${escape(a.id)}">${escape(a.name)}</option>`).join('')}</select><button>Connect account</button></form>
@@ -22,10 +22,31 @@ function selection({ticket,choices}) {
     'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
 }
 
+async function boundedText(request) {
+  const max = 64 * 1024;
+  const tooLarge = () => new HttpError(413, 'Request body is too large.');
+  if (Number(request.headers.get('content-length')) > max) throw tooLarge();
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const {value,done} = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > max) { void reader.cancel().catch(() => {}); throw tooLarge(); }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks,bytes).toString('utf8');
+  } finally { reader.releaseLock(); }
+}
+
 async function body(request) {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') throw new HttpError(415, 'Expected JSON.');
+  const text = await boundedText(request);
   try {
-    const data = await request.json();
+    const data = JSON.parse(text);
     if (data && typeof data === 'object' && !Array.isArray(data)) return data;
   } catch { /* malformed input */ }
   throw new HttpError(400, 'Invalid JSON body.');
@@ -43,8 +64,11 @@ export async function handle(request, path, providers, identify = requireIdentit
     if (viewer instanceof Response || !viewer?.sub) throw new HttpError(401, 'Sign in to open this workspace.');
     if (viewer.kind !== 'person') throw new HttpError(403, 'A signed-in person is required.');
     const origin = method !== 'GET' ? browserOrigin(request) : null;
-    const owner = viewer.sub;
-    if (method === 'GET' && path === 'workspace') return json(await workspace(viewer));
+    // Verified production person subjects are user:<number>. Leave those
+    // untouched so existing rows and credential encryption contexts still work.
+    if (!['production','preview'].includes(viewer.stage)) throw new HttpError(403, 'Invalid identity stage.');
+    const owner = viewer.stage === 'preview' ? `preview:${viewer.sub}` : viewer.sub;
+    if (method === 'GET' && path === 'workspace') return json(await workspace({...viewer,sub:owner}));
     if (method === 'POST' && path === 'brands') return json(await createBrand(owner, await body(request)), 201);
     if (method === 'POST' && path === 'connect') return json(await begin(owner, await body(request), origin, providers));
     if (method === 'DELETE' && path === 'connections') return json(await disconnect(owner, (await body(request)).id));
@@ -61,7 +85,7 @@ export async function handle(request, path, providers, identify = requireIdentit
       if (request.headers.get('content-type')?.split(';')[0] !== 'application/x-www-form-urlencoded') {
         throw new HttpError(415, 'Expected account selection form.');
       }
-      const form = new URLSearchParams(await request.text());
+      const form = new URLSearchParams(await boundedText(request));
       ticket = form.get('ticket');
       account = form.get('account');
     } else unavailable();

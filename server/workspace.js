@@ -2,16 +2,32 @@ import { randomUUID } from 'node:crypto';
 import { sql } from './db.js';
 import { configured, digest, HttpError, jsonId, newNonce, platforms, safeUrl, seal } from './security.js';
 
+const pacific = new Intl.DateTimeFormat('en-CA', {timeZone:'America/Los_Angeles', year:'numeric', month:'2-digit', day:'2-digit'});
+export const shiftDay = (date, offset) => new Date(Date.parse(date) + offset * 86400000).toISOString().slice(0, 10);
+export function finishedDay(platform, at) {
+  const date = new Date(at);
+  const current = platform === 'youtube' ? pacific.format(date) : date.toISOString().slice(0, 10);
+  return shiftDay(current, -1);
+}
+
 export async function workspace(viewer) {
   const rows = await sql(`select b.id, b.name, c.id as cid, c.platform, c.name as cname,
-      c.days, c.posts, c.last_sync, c.sync_error from brands b left join connections c
+      c.days, c.posts, c.last_sync, to_char(c.intended_end,'YYYY-MM-DD') as intended_end, c.sync_error from brands b left join connections c
       on (c.owner,c.brand_id) = (b.owner,b.id) where b.owner=$1
       order by b.created_at,b.id,c.created_at,c.id`, [viewer.sub]);
   const brands = new Map();
   for (const row of rows) {
     if (!brands.has(row.id)) brands.set(row.id, {id: row.id, name: row.name, accounts: []});
-    if (row.cid) brands.get(row.id).accounts.push({
-      id: row.cid, platform: row.platform, name: row.cname, days: row.days, posts: row.posts,
+    if (!row.cid) continue;
+    // Legacy imports included the in-progress day. It doesn't become a full
+    // observation merely because the user opens this workspace a day later.
+    const until = row.intended_end || finishedDay(row.platform, row.last_sync || Date.now());
+    const days = row.days.filter(p => p.date <= until);
+    const reportingEnd = days.reduce((last,p) => Number.isFinite(p.value) && (!last || p.date > last) ? p.date : last, null) || until;
+    brands.get(row.id).accounts.push({
+      id: row.cid, platform: row.platform, name: row.cname, days,
+      posts: row.posts.filter(p => p.date <= until).map(p => Array.isArray(p.daily) ? {...p,daily:p.daily.filter(d => d.date <= until)} : p),
+      reportingEnd, timeZone: row.platform === 'youtube' ? 'America/Los_Angeles' : 'UTC',
       lastSync: row.last_sync, ...(row.sync_error && {error: row.sync_error}),
     });
   }
@@ -21,8 +37,11 @@ export async function workspace(viewer) {
 export async function createBrand(owner, data) {
   const name = typeof data.name === 'string' ? data.name.trim() : '';
   if (!name || name.length > 100) throw new HttpError(400, 'Enter a brand name of 1–100 characters.');
-  const [brand] = await sql('insert into brands (id,owner,name) values ($1,$2,$3) returning id,name',
+  if (name.toLowerCase() === 'forma studio') throw new HttpError(409, 'Forma Studio is reserved for the sample brand.');
+  const [brand] = await sql(`insert into brands (id,owner,name) values ($1,$2,$3)
+    on conflict (owner, lower(trim(name))) do nothing returning id,name`,
     [randomUUID(), owner, name]);
+  if (!brand) throw new HttpError(409, 'A brand with this name already exists.');
   return brand;
 }
 
@@ -38,9 +57,14 @@ export async function begin(owner, data, origin, providers) {
   if (!url) throw new HttpError(502, 'The platform returned an invalid authorization URL.');
   await sql('delete from oauth_flows where expires_at <= now()');
   const inserted = await sql(`insert into oauth_flows (nonce,owner,brand_id,platform,redirect_uri,expires_at)
-    select $1,owner,id,$4,$5,now()+interval '10 minutes' from brands where owner=$2 and id=$3 returning brand_id`,
+    select $1,owner,id,$4,$5,now()+interval '10 minutes' from brands where owner=$2 and id=$3
+    and (select count(*) from oauth_flows where owner=$2) < 32 returning brand_id`,
     [digest(state), owner, brand, platform, redirectUri]);
-  if (!inserted.length) throw new HttpError(404, 'Brand not found.');
+  if (!inserted.length) {
+    const exists = await sql('select 1 from brands where owner=$1 and id=$2', [owner,brand]);
+    if (!exists.length) throw new HttpError(404, 'Brand not found.');
+    throw new HttpError(429, 'Too many pending connection requests. Complete one or try again in 10 minutes.');
+  }
   return {url};
 }
 

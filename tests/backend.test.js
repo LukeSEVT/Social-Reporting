@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { handle } from '../server/http.js';
 import { sql } from '../server/db.js';
 import { safeUrl, open, seal } from '../server/security.js';
+import { finishedDay, shiftDay } from '../server/workspace.js';
 
 // This suite never touches an external database, OAuth app or access token.
 delete process.env.DATABASE_URL;
@@ -11,7 +12,7 @@ process.env.SOCIAL_TOKEN_KEY = randomBytes(32).toString('base64');
 process.env.YOUTUBE_CLIENT_ID = 'fixture';
 process.env.YOUTUBE_CLIENT_SECRET = 'fixture';
 process.env.CRON_SECRET = randomBytes(18).toString('hex');
-const origin = 'https://folio.test';
+const origin = 'https://signalnote.test';
 
 function harness() {
   const mock = {
@@ -31,8 +32,8 @@ function harness() {
       ...(method !== 'GET' && {origin}), ...(data && {'content-type':form?'application/x-www-form-urlencoded':'application/json'}),
       ...opts.headers,
     },body:data && (form ? data.toString() : JSON.stringify(data))});
-    return handle(request,path.split('?')[0],{youtube:mock},async () => ({
-      sub:opts.owner || user,name:'Viewer',kind:opts.kind || 'person',
+    return handle(request,path.split('?')[0],{youtube:mock,instagram:mock,linkedin:mock},async () => ({
+      sub:opts.owner || user,name:'Viewer',kind:opts.kind || 'person',stage:opts.stage || 'production',
     }));
   };
   async function connect(single = false) {
@@ -42,18 +43,21 @@ function harness() {
     assert.equal(params.get('redirectUri'), origin+'/api/oauth/youtube/callback');
     const callback = `oauth/youtube/callback?state=${params.get('state')}&code=fake`;
     assert.equal((await req(callback,'GET',null,{owner:'other'})).status,400);
+    assert.equal((await req(callback,'GET',null,{stage:'preview'})).status,400);
     if (single) mock.accounts = async () => [{id:'channel-a',name:'Account A'}];
     const response = await req(callback);
     assert.equal((await req(callback)).status,400);
     if (single) {assert.equal(response.status,303); return;}
     const html = await response.text();
     assert.equal(response.status,200,html);
+    assert.match(html,/Signalnote/);
     assert.ok(html.includes('&lt;Account A&gt;'));
     assert.ok(!html.includes('access-fixture'));
     const ticket = /name="ticket" value="([^"]+)"/.exec(html)[1];
     const select = (account,opts) => req('oauth/select','POST',new URLSearchParams({ticket,account}),opts);
     assert.equal((await select('channel-z')).status,400);
     assert.equal((await select('channel-a',{owner:'other'})).status,400);
+    assert.equal((await select('channel-a',{stage:'preview'})).status,400);
     const success = await select('channel-a');
     assert.equal(success.status,303,await success.text());
     assert.equal(success.headers.get('location'),'/');
@@ -77,7 +81,7 @@ test('signed-in persons, same-origin mutations, input validation and private res
   const denied = await handle(new Request(origin), 'workspace', {}, async () => new Response(null,{status:401}));
   assert.equal(denied.status,401);
   assert.equal((await req('workspace','GET',null,{kind:'key'})).status,403);
-  for (const bad of ['', 'null','https://not-folio.test']) {
+  for (const bad of ['', 'null','https://not-signalnote.test']) {
     assert.equal((await req('brands','POST',{name:'Bad'},{headers:{origin:bad}})).status,403);
   }
   assert.equal((await req('brands','POST',{name:' '})).status,400);
@@ -86,6 +90,34 @@ test('signed-in persons, same-origin mutations, input validation and private res
   assert.deepEqual((await w.json()).brands,[]);
   assert.equal((await req('connect','POST',{platform:'youtube',brandId:'123'})).status,400);
   assert.equal((await req('cron/refresh')).status,401);
+  assert.equal((await req('brands','POST',{name:'x'.repeat(65536)})).status,413);
+  assert.equal((await req('oauth/select','POST',new URLSearchParams({ticket:'x'.repeat(65536)}))).status,413);
+});
+
+test('brand uniqueness is atomic, owner-scoped, reserved for the sample, and stage-isolated',async () => {
+  const {req} = harness();
+  for (const name of ['  FORMA STUDIO  ','Forma Studio']) {
+    assert.equal((await req('brands','POST',{name})).status,409);
+  }
+  const results = await Promise.all(['Design','dEsIgN'].map(name => req('brands','POST',{name})));
+  assert.deepEqual(results.map(r => r.status).sort(),[201,409]);
+  const {id} = await results.find(r => r.status === 201).json();
+  assert.deepEqual((await (await req('workspace','GET',null,{stage:'preview'})).json()).brands,[]);
+  assert.equal((await req('connect','POST',{platform:'youtube',brandId:id},{stage:'preview'})).status,404);
+  assert.equal((await req('brands','POST',{name:'Design'},{stage:'preview'})).status,201);
+  assert.equal((await req('brands','POST',{name:'Design'},{owner:'independent'})).status,201);
+  assert.equal((await req('workspace','GET',null,{stage:'unknown'})).status,403);
+});
+
+test('reporting days use provider calendars on both sides of Pacific midnight and DST',() => {
+  for (const [at,expected] of [
+    ['2026-03-09T06:59:59Z','2026-03-07'],['2026-03-09T07:00:00Z','2026-03-08'],
+    ['2026-11-02T07:59:59Z','2026-10-31'],['2026-11-02T08:00:00Z','2026-11-01'],
+  ]) {
+    assert.equal(finishedDay('youtube',at),expected);
+    assert.equal(finishedDay('instagram',at),shiftDay(at.slice(0,10),-1));
+    assert.equal(finishedDay('linkedin',at),shiftDay(at.slice(0,10),-1));
+  }
 });
 
 test('one-use, owner-bound OAuth selection imports, encrypts and disconnects without exposing credentials',async () => {
@@ -98,11 +130,15 @@ test('one-use, owner-bound OAuth selection imports, encrypts and disconnects wit
   assert.equal(row.posts[0].thumbnail,'https://i.ytimg.com/test');
   assert.equal(row.posts[0].daily[0].value,7);
   assert.ok(row.lastSync);
+  assert.equal(row.reportingEnd,finishedDay('youtube',row.lastSync));
+  assert.equal(row.timeZone,'America/Los_Angeles');
   assert.ok(!JSON.stringify(row).includes('fixture'));
   const [stored] = await sql('select token_box from connections where id=$1 and owner=$2',[row.id,user]);
   assert.ok(!stored.token_box.includes('access-fixture'));
   assert.deepEqual((await (await req('workspace','GET',null,{owner:'other'})).json()).brands,[]);
   assert.equal((await req('sync','POST',{id:row.id},{owner:'other'})).status,404);
+  assert.equal((await req('sync','POST',{id:row.id},{stage:'preview'})).status,404);
+  assert.equal((await req('connections','DELETE',{id:row.id},{stage:'preview'})).status,404);
   assert.equal((await req('connections','DELETE',{id:row.id},{owner:'other'})).status,404);
   assert.equal((await req('connections','DELETE',{id:row.id})).status,200);
   assert.equal(await account(),undefined);
@@ -148,4 +184,45 @@ test('concurrent sync cannot duplicate work or restore a disconnected account',a
   resume.resolve();
   assert.equal((await pending).status,409);
   assert.equal(await account(),undefined);
+});
+
+test('incremental lifetime imports refresh the full post window independently of sparse daily metrics',async () => {
+  for (const platform of ['instagram','linkedin']) {
+    const {user,req,mock,account} = harness();
+    const {id:brand} = await (await req('brands','POST',{name:'Metrics'})).json();
+    const id = crypto.randomUUID();
+    const token = seal({access_token:'fixture'},JSON.stringify([user,brand,platform]));
+    await sql(`insert into connections (id,owner,brand_id,platform,account_id,name,token_box) values($1,$2,$3,$4,'acct','Account',$5)`,
+      [id,user,brand,platform,token]);
+    let runs = 0;
+    mock.collect = async ({since,postSince,until}) => {
+      assert.equal(until,finishedDay(platform,Date.now()));
+      assert.equal(postSince,shiftDay(until,-89));
+      if (runs++) assert.equal(since,shiftDay(until,-6));
+      return {
+        days:[{date:shiftDay(until,-2),value:0},{date:until,reach:3},{date:shiftDay(until,1),value:99}],
+        posts:[
+          {id:'kept',date:postSince,scope:'lifetime',value:runs},
+          ...(runs === 1 ? [{id:'removed',date:shiftDay(until,-50),scope:'lifetime',value:1}] : []),
+        ],
+      };
+    };
+    for (let i=0;i<2;i++) assert.equal((await req('sync','POST',{id})).status,200);
+    const row = await account();
+    const until = finishedDay(platform,row.lastSync);
+    assert.equal(row.reportingEnd,shiftDay(until,-2));
+    assert.ok(row.days.every(p => p.date <= until));
+    assert.deepEqual(row.posts.map(p => [p.id,p.value,p.asOf]),[['kept',2,shiftDay(until,1)]]);
+    // Fallback is the collection's intended end, even on a later read when
+    // there is no primary metric point available.
+    await sql(`update connections set days='[]',intended_end='2025-01-02' where id=$1`,[id]);
+    assert.equal((await account()).reportingEnd,'2025-01-02');
+    // A legacy UTC-day import included the in-progress Pacific day.
+    await sql(`update connections set platform='youtube',intended_end=null,last_sync='2025-02-02T03:00:00Z',
+      days='[{"date":"2025-01-31","value":2},{"date":"2025-02-01","value":99},{"date":"2025-02-02","value":99}]'
+      where id=$1`,[id]);
+    const legacy = await account();
+    assert.equal(legacy.reportingEnd,'2025-01-31');
+    assert.deepEqual(legacy.days,[{date:'2025-01-31',value:2}]);
+  }
 });
