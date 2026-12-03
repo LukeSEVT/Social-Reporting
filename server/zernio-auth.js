@@ -19,7 +19,7 @@ function redirect(origin) {
   if (!url || url.origin !== origin || (origin !== 'https://signalnote.apps.grok.bot' && !loopback)) {
     throw new HttpError(403, 'Unrecognized Signalnote origin.');
   }
-  return `${origin}/api/oauth/zernio/callback`;
+  return `${origin}/api/zernio/auth/callback`;
 }
 
 function checkOwner(owner) {

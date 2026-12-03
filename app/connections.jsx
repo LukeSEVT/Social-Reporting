@@ -250,7 +250,7 @@ export function Connections({ brand, configured, zernioReady, newBrand, reload, 
                 Disconnect
               </button>
             </>
-          ) : dialog.direct && configured[dialog.platform] ? (
+          ) : (dialog.direct || dialog.platform==="youtube") && configured[dialog.platform] ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -258,6 +258,7 @@ export function Connections({ brand, configured, zernioReady, newBrand, reload, 
                   const { url: dest } = await api("connect", "POST", {
                     platform: dialog.platform,
                     brandId: brand.id,
+                    mode: "direct",
                     profileUrl: url || undefined,
                   });
                   location.assign(dest);
@@ -281,6 +282,8 @@ export function Connections({ brand, configured, zernioReady, newBrand, reload, 
                 Continue to provider <ArrowUpRight size={15} />
               </button>
             </form>
+          ) : dialog.platform==="youtube" ? (
+            <p>Zernio reports channel-wide views, not Shorts-only analytics. To report on Shorts, configure Signalnote’s direct YouTube connector. No Zernio connection is needed for this channel.</p>
           ) : (
             <>
               <p>{zernioReady ? "Choose the social account you manage in Zernio’s secure connection window." : "Sign in to your Zernio account, then authorize the social account you want to report on. You won’t enter a password in Signalnote."}</p>

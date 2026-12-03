@@ -111,6 +111,7 @@ export default function Page() {
     [chosen, A] = useState(""),
     [brandForm, F] = useState(false),
     [requestedPlatform, requestPlatform] = useState(null),
+    [linkError, setLinkError] = useState(""),
     [error, E] = useState(""),
     [open, O] = useState(false);
   const refresh = useCallback(async () => {
@@ -147,6 +148,12 @@ export default function Page() {
       .then(async (d) => {
         if(!active)return;
         B(d.brands.some((x) => x.id === b) ? b : supported && d.brands.length===1 ? d.brands[0].id : "sample");
+        if(q.has("link_error") || q.has("connectError")){
+          sessionStorage.removeItem(LINK_INTENT);
+          const reason=q.get("connectError");
+          setLinkError(({duplicate:"That account is already linked in Zernio. Check this workspace’s connections or choose another account.",organization:"Please select a LinkedIn Company Page, not a personal profile.",multiple:"Select one social account at a time.",cancelled:"Sign-in was cancelled. No account was imported."})[reason] || "The connection was not completed. Try Connect account again and finish each authorization screen.");
+          history.replaceState(null,"",`/?brand=${encodeURIComponent(b)}#connections`);
+        }
         if(q.get("zernio")==="connected" && intent && d.zernioReady && d.brands.some(x=>x.id===intent.brandId)){
           history.replaceState(null,"",`/?brand=${encodeURIComponent(intent.brandId)}#connections`);
           V("Connections");
@@ -340,7 +347,7 @@ export default function Page() {
           </div>
         )}
         {view === "Connections" ? (
-          <Connections
+          <>{linkError&&<p role="alert" className="info">{linkError} <button className="textBtn" onClick={()=>setLinkError("")}>Dismiss</button></p>}<Connections
             key={brand.id}
             brand={brand}
             configured={ws.configured}
@@ -349,7 +356,7 @@ export default function Page() {
             clearRequested={()=>requestPlatform(null)}
             newBrand={() => F(true)}
             reload={refresh}
-          />
+          /></>
         ) : !account ? (
           <section className="panel blank">
             <Empty>

@@ -51,7 +51,7 @@ test('pinned public registration, least scopes, S256 and one-use stage/owner-bou
   const [url] = await Promise.all([start(owner),start('user:2')]);
   assert.equal(calls.filter(c=>c.type==='registration').length,1);
   assert.equal(url.origin + url.pathname, issuer+'/oauth/authorize');
-  const p = url.searchParams, uri = origin + '/api/oauth/zernio/callback';
+  const p = url.searchParams, uri = origin + '/api/zernio/auth/callback';
   assert.deepEqual(calls[0].body.redirect_uris,[uri]);
   assert.equal(p.get('scope'),'accounts:write analytics:read');
   assert.equal(p.get('code_challenge_method'),'S256');
