@@ -35,7 +35,7 @@ export async function workspace(viewer) {
 }
 
 export async function createBrand(owner, data) {
-  const name = typeof data.name === 'string' ? data.name.trim() : '';
+  const name = typeof data.name === 'string' ? data.name.trim().replace(/\s+/g,' ') : '';
   if (!name || name.length > 100) throw new HttpError(400, 'Enter a brand name of 1–100 characters.');
   if (name.toLowerCase() === 'forma studio') throw new HttpError(409, 'Forma Studio is reserved for the sample brand.');
   const [brand] = await sql(`insert into brands (id,owner,name) values ($1,$2,$3)
@@ -56,10 +56,11 @@ export async function begin(owner, data, origin, providers) {
   const url = safeUrl(String(await providers[platform].authorize({state, redirectUri})), platform, 'auth');
   if (!url) throw new HttpError(502, 'The platform returned an invalid authorization URL.');
   await sql('delete from oauth_flows where expires_at <= now()');
-  const inserted = await sql(`insert into oauth_flows (nonce,owner,brand_id,platform,redirect_uri,expires_at)
-    select $1,owner,id,$4,$5,now()+interval '10 minutes' from brands where owner=$2 and id=$3
+  const hint = data.profileUrl ? new URL(data.profileUrl).pathname.slice(0,512) : null;
+  const inserted = await sql(`insert into oauth_flows (nonce,owner,brand_id,platform,redirect_uri,profile_hint,expires_at)
+    select $1,owner,id,$4,$5,$6,now()+interval '10 minutes' from brands where owner=$2 and id=$3
     and (select count(*) from oauth_flows where owner=$2) < 32 returning brand_id`,
-    [digest(state), owner, brand, platform, redirectUri]);
+    [digest(state), owner, brand, platform, redirectUri, hint]);
   if (!inserted.length) {
     const exists = await sql('select 1 from brands where owner=$1 and id=$2', [owner,brand]);
     if (!exists.length) throw new HttpError(404, 'Brand not found.');
@@ -76,7 +77,7 @@ export const context = (owner, brand, platform) => JSON.stringify([owner, brand,
 
 export async function exchange(owner, platform, params, providers) {
   const [flow] = await sql(`delete from oauth_flows where nonce=$1 and owner=$2 and platform=$3
-    and expires_at > now() and token_box is null returning brand_id,redirect_uri`,
+    and expires_at > now() and token_box is null returning brand_id,redirect_uri,profile_hint`,
     [checkTicket(params.get('state')), owner, platform]);
   if (!flow) throw new HttpError(400, 'Invalid or expired connection request.');
   const code = params.get('code');
@@ -94,7 +95,9 @@ export async function exchange(owner, platform, params, providers) {
   await sql(`insert into oauth_flows (nonce,owner,brand_id,platform,redirect_uri,expires_at,token_box,choices)
     values ($1,$2,$3,$4,$5,now()+interval '10 minutes',$6,$7::jsonb)`,
     [digest(ticket), owner, flow.brand_id, platform, flow.redirect_uri, seal(token, context(owner, flow.brand_id, platform)), JSON.stringify(choices)]);
-  return {ticket, choices};
+  // The URL is a hint, never a source of authority. When present, always let
+  // the user confirm the matching account from the provider's actual ACLs.
+  return {ticket, choices, profileHint:flow.profile_hint};
 }
 
 export async function choose(owner, ticket, account) {

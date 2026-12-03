@@ -44,10 +44,10 @@ export function BrandForm({ onClose, onCreated }) {
           <input
             autoFocus
             required
-            maxLength={80}
+            maxLength={100}
             value={name}
             onChange={(e) => N(e.target.value)}
-            placeholder="e.g. Forma Studio"
+            placeholder="e.g. Northline Studio"
           />
         </label>
         {err && (

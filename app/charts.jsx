@@ -176,6 +176,7 @@ export function Trend({ account, r }) {
               aria-label="Daily performance. Use arrow keys to inspect dates."
               onPointerDown={inspect}
               onPointerMove={inspect}
+              onPointerCancel={()=>setActive(null)}
               onPointerLeave={(e) => {
                 if (e.pointerType === "mouse") setActive(null);
               }}
@@ -269,7 +270,7 @@ export function Trend({ account, r }) {
               )}
               <div className="xticks">
                 {ticks.map((i) => (
-                  <span key={i}>{dateText(points[i]?.date)}</span>
+                  <span key={i} style={{left:`${X(i)/10}%`}}>{dateText(points[i]?.date)}</span>
                 ))}
               </div>
             </div>

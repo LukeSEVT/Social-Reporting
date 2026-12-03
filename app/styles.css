@@ -902,6 +902,11 @@ footer {
 footer span {
   gap: 5px;
 }
+footer span:last-child{display:block;min-width:0;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xticks{position:relative;height:12px}
+.xticks span{position:absolute;transform:translateX(-50%)}
+.xticks span:first-child{transform:none}
+.xticks span:last-child{transform:translateX(-100%)}
 dialog {
   border: 1px solid var(--line);
   border-radius: 12px;

@@ -10,10 +10,11 @@ const json = (body, status = 200) => Response.json(body, {status, headers});
 const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const unavailable = () => { throw new HttpError(404, 'Not found.'); };
 
-function selection({ticket,choices}) {
+function selection({ticket,choices,profileHint}) {
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Choose an account · Signalnote</title><style>body{font:1rem/1.6 system-ui;color:#172125;background:#faf9f6;margin:0}main{max-width:36rem;margin:10vh auto;padding:2rem}select,button{display:block;font:inherit;margin:1rem 0;padding:.6rem;max-width:100%}button{background:#193f37;color:white;border:0;border-radius:.4rem;padding:.65rem 1.4rem}a{color:#193f37}</style>
 <main><p>Signalnote / Connections</p><h1>Choose an account</h1><p>Select the account you want to add to this brand.</p>
+${profileHint ? `<p>Requested profile: <strong>${escape(profileHint)}</strong>. Confirm it matches the authorized account below.</p>` : ''}
 <form action="/api/oauth/select" method="post"><input type="hidden" name="ticket" value="${escape(ticket)}">
 <label for="account">Authorized account</label><select required name="account" id="account">${choices.map(a =>
     `<option value="${escape(a.id)}">${escape(a.name)}</option>`).join('')}</select><button>Connect account</button></form>
@@ -78,7 +79,7 @@ export async function handle(request, path, providers, identify = requireIdentit
       const platform = path.split('/')[1];
       if (!platforms.includes(platform)) unavailable();
       const result = await exchange(owner, platform, new URL(request.url).searchParams, providers);
-      if (result.choices.length !== 1) return selection(result);
+      if (result.choices.length !== 1 || result.profileHint) return selection(result);
       ticket = result.ticket;
       account = result.choices[0].id;
     } else if (method === 'POST' && path === 'oauth/select') {

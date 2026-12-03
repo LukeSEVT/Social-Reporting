@@ -40,7 +40,7 @@ function harness() {
   };
   async function connect(single = false) {
     const {id:brandId} = await (await req('brands','POST',{name:'My brand'})).json();
-    const auth = await (await req('connect','POST',{brandId,platform:'youtube'})).json();
+    const auth = await (await req('connect','POST',{brandId,platform:'youtube',...(!single && {profileUrl:'https://www.youtube.com/@mychannel'})})).json();
     const params = new URL(auth.url).searchParams;
     assert.equal(params.get('redirectUri'), origin+'/api/oauth/youtube/callback');
     const callback = `oauth/youtube/callback?state=${params.get('state')}&code=fake`;
@@ -54,6 +54,7 @@ function harness() {
     assert.equal(response.status,200,html);
     assert.match(html,/Signalnote/);
     assert.ok(html.includes('&lt;Account A&gt;'));
+    assert.ok(html.includes('/@mychannel'));
     assert.ok(!html.includes('access-fixture'));
     const ticket = /name="ticket" value="([^"]+)"/.exec(html)[1];
     const select = (account,opts) => req('oauth/select','POST',new URLSearchParams({ticket,account}),opts);
@@ -98,7 +99,7 @@ test('signed-in persons, same-origin mutations, input validation and private res
 
 test('brand uniqueness is atomic, owner-scoped, reserved for the sample, and stage-isolated',async () => {
   const {req} = harness();
-  for (const name of ['  FORMA STUDIO  ','Forma Studio']) {
+  for (const name of ['  FORMA STUDIO  ','Forma Studio','forma  studio']) {
     assert.equal((await req('brands','POST',{name})).status,409);
   }
   const results = await Promise.all(['Design','dEsIgN'].map(name => req('brands','POST',{name})));
