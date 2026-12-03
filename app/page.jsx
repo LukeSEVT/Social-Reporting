@@ -157,8 +157,13 @@ export default function Page() {
         if(q.get("zernio")==="connected" && intent && d.zernioReady && d.brands.some(x=>x.id===intent.brandId)){
           history.replaceState(null,"",`/?brand=${encodeURIComponent(intent.brandId)}#connections`);
           V("Connections");
-          const {url}=await api("connect","POST",{brandId:intent.brandId,platform:intent.platform});
-          location.replace(url);
+          try {
+            const {url}=await api("connect","POST",{brandId:intent.brandId,platform:intent.platform});
+            location.replace(url);
+          } catch(e) {
+            setLinkError(e.status===402 ? "Zernio needs billing for this API action. You can stay on the free plan: link your account in Zernio and choose Find accounts linked in Zernio." : e.message);
+            requestPlatform(intent.platform);
+          }
         }else if (q.has("connected")) {
           sessionStorage.removeItem(LINK_INTENT);
           history.replaceState(null,"",`/?brand=${encodeURIComponent(b)}#connections`);

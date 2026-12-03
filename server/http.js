@@ -4,6 +4,7 @@ import { begin, choose, createBrand, disconnect, exchange, workspace } from './w
 import { scheduledSync, sync } from './sync.js';
 import { startZernioAuth, finishZernioAuth } from './zernio-auth.js';
 import { finishZernio } from './zernio-link.js';
+import { listImportable, importAccount } from './zernio-import.js';
 
 const headers = {
   'cache-control':'private, no-store', 'referrer-policy':'no-referrer', 'x-content-type-options':'nosniff',
@@ -73,6 +74,13 @@ export async function handle(request, path, providers, identify = requireIdentit
     if (!['production','preview'].includes(viewer.stage)) throw new HttpError(403, 'Invalid identity stage.');
     const owner = viewer.stage === 'preview' ? `preview:${viewer.sub}` : viewer.sub;
     if (method === 'POST' && path === 'zernio/auth/start') return json(await startZernioAuth(owner,origin));
+    if (method === 'POST' && path === 'zernio/import/options') return json(await listImportable(owner,await body(request)));
+    if (method === 'POST' && path === 'zernio/import') {
+      const imported=await importAccount(owner,await body(request));
+      try { await sync(owner,imported.id,providers); }
+      catch(err){ if(!(err instanceof HttpError)) throw err; }
+      return json(imported,201);
+    }
     if (method === 'GET' && (path === 'zernio/auth/callback' || path === 'oauth/zernio/callback')) {
       await finishZernioAuth(owner,new URL(request.url).searchParams);
       return redirect('/?zernio=connected#connections');

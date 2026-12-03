@@ -13,7 +13,7 @@ export function finishedDay(platform, at) {
 }
 
 export async function workspace(viewer) {
-  const rows = await sql(`select b.id, b.name, c.id as cid, c.provider, c.platform, c.name as cname,
+  const rows = await sql(`select b.id, b.name, c.id as cid, c.provider, c.imported_preexisting, c.platform, c.name as cname,
       c.days, c.posts, c.last_sync, to_char(c.intended_end,'YYYY-MM-DD') as intended_end, c.sync_error from brands b left join connections c
       on (c.owner,c.brand_id) = (b.owner,b.id) where b.owner=$1
       order by b.created_at,b.id,c.created_at,c.id`, [viewer.sub]);
@@ -27,7 +27,7 @@ export async function workspace(viewer) {
     const days = row.days.filter(p => p.date <= until);
     const reportingEnd = days.reduce((last,p) => Number.isFinite(p.value) && (!last || p.date > last) ? p.date : last, null) || until;
     brands.get(row.id).accounts.push({
-      id: row.cid, platform: row.platform, name: row.cname, days, managed:row.provider === 'zernio',
+      id: row.cid, platform: row.platform, name: row.cname, days, managed:row.provider === 'zernio', importedPreexisting:!!row.imported_preexisting,
       posts: row.posts.filter(p => p.date <= until).map(p => Array.isArray(p.daily) ? {...p,daily:p.daily.filter(d => d.date <= until)} : p),
       reportingEnd, timeZone: row.platform === 'youtube' ? 'America/Los_Angeles' : 'UTC',
       lastSync: row.last_sync, ...(row.sync_error && {error: row.sync_error}),
@@ -54,7 +54,7 @@ export async function begin(owner, data, origin, providers) {
   const platform = data.platform;
   if (!platforms.includes(platform)) throw new HttpError(400, 'Unknown platform.');
   if (data.profileUrl && !safeUrl(data.profileUrl, platform)) throw new HttpError(400, 'Enter a secure profile URL for this platform.');
-  if (data.mode !== 'direct' && await hasZernioKey(owner)) return beginZernio(owner,brand,platform,origin);
+  if (platform !== 'youtube' && data.mode !== 'direct' && await hasZernioKey(owner)) return beginZernio(owner,brand,platform,origin);
   if (!configured()[platform]) throw new HttpError(503, 'This platform is not configured.');
   const redirectUri = `${origin}/api/oauth/${platform}/callback`;
   const state = newNonce();
@@ -124,9 +124,9 @@ export async function choose(owner, ticket, account) {
 
 export async function disconnect(owner, id) {
   const guard = [owner,jsonId(id)];
-  const [row] = await sql('select provider,platform,account_id,profile_id from connections where owner=$1 and id=$2',guard);
+  const [row] = await sql('select provider,platform,account_id,profile_id,imported_preexisting from connections where owner=$1 and id=$2',guard);
   if (!row) throw new HttpError(404, 'Connection not found.');
-  if (row.provider === 'zernio') await removeZernio(owner,row);
+  if (row.provider === 'zernio' && !row.imported_preexisting) await removeZernio(owner,row);
   await sql('delete from connections where owner=$1 and id=$2',guard);
   return {ok: true};
 }

@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import { ArrowUpRight, Link2, Plus, RefreshCw, Unplug } from "lucide-react";
 import { META, Platform, dateText } from "./ui";
 import { Modal } from "./content";
-import {launchLink, LINK_CHANGED} from "./link-flow";
+import {launchLink, LINK_CHANGED, LINK_INTENT, readIntent, announceLink} from "./link-flow";
 
 export async function api(path, method = "GET", body) {
   const res = await fetch("/api/" + path, {
@@ -13,7 +13,7 @@ export async function api(path, method = "GET", body) {
     cache: "no-store",
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Error(data.error || "The request could not be completed.");
+  if (!res.ok) throw Object.assign(Error(data.error || "The request could not be completed."),{status:res.status});
   return data;
 }
 export function BrandForm({ onClose, onCreated }) {
@@ -70,11 +70,13 @@ export function Connections({ brand, configured, zernioReady, newBrand, reload, 
     [url, U] = useState(""),
     [busy, B] = useState(false),
     [err, E] = useState(""),
-    [note, N] = useState("");
+    [note, N] = useState(""),
+    [options, setOptions] = useState(null);
   const popup = useRef(null);
   useEffect(()=>{
     if(!sample && requestedPlatform && META[requestedPlatform]){
       D({platform:requestedPlatform});
+      setOptions(null);
       clearRequested();
       const current=new URL(location.href);
       current.searchParams.delete("link");
@@ -200,6 +202,7 @@ export function Connections({ brand, configured, zernioReady, newBrand, reload, 
                   className="btn"
                   onClick={() => {
                     D({ platform: p });
+                    setOptions(null);
                     U("");
                     E("");
                   }}
@@ -231,7 +234,7 @@ export function Connections({ brand, configured, zernioReady, newBrand, reload, 
             <>
               <p>
                 Disconnect {dialog.disconnect.name} and remove its imported
-                report data from this workspace?
+                report data from this workspace? {dialog.disconnect.managed && !dialog.disconnect.importedPreexisting && "This also unlinks it from this brand’s Zernio profile."}
               </p>
               <button
                 disabled={busy}
@@ -301,7 +304,21 @@ export function Connections({ brand, configured, zernioReady, newBrand, reload, 
                 D(null);
                 N("Finish authorizing Signalnote in the Zernio window.");
               })}>Authorize Zernio again</button>}
-              {!zernioReady && configured[dialog.platform] && <button className="textBtn" onClick={()=>D({...dialog,direct:true})}>Use direct platform connection instead</button>}
+              {configured[dialog.platform] && <button className="textBtn" onClick={()=>D({...dialog,direct:true})}>Use direct platform connection instead</button>}
+              {zernioReady && <>
+                <p className="small muted">Already connected in Zernio, or using a free workspace that can’t create profiles from an app? Link the account in <a className="inlineLink" href="https://zernio.com/dashboard" target="_blank" rel="noopener noreferrer">your Zernio dashboard</a>, then import it here.</p>
+                <button className="btn" disabled={busy} onClick={()=>act(async()=>{
+                  const data=await api("zernio/import/options","POST",{brandId:brand.id,platform:dialog.platform});
+                  setOptions(data.accounts);
+                })}>{options?"Refresh linked accounts":"Find accounts linked in Zernio"}</button>
+                {options?.length===0 && <p role="status">No eligible accounts found. Check the social account is linked in Zernio and belongs to the right profile.</p>}
+                {options?.length>0 && <ul>{options.map(a=><li key={a.id}><button className="textBtn" disabled={busy} onClick={()=>act(async()=>{
+                  await api("zernio/import","POST",{brandId:brand.id,platform:dialog.platform,accountId:a.id,profileId:a.profileId});
+                  await reload();D(null);N("Account imported. Check the sync status below.");
+                  const intent=readIntent();
+                  if(intent){sessionStorage.removeItem(LINK_INTENT);announceLink(brand.id,dialog.platform);if(intent.popup)window.close()}
+                })}>Import {a.name}{a.profileName?` · ${a.profileName}`:""}</button></li>)}</ul>}
+              </>}
             </>
           )}
           {err && (

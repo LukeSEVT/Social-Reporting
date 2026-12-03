@@ -33,3 +33,24 @@ for (const blocked of [false,true]) test(`Zernio sign-in to first import (${bloc
   await expect(page.getByRole('button',{name:/Instagram.*360/})).toBeVisible();
   expect([starts,connects]).toEqual([1,1]);
 });
+
+test('free workspace can pick a prelinked Instagram instead of upgrading',async({page,context})=>{
+  let imported=false;
+  const brand={id:'brand-a',name:'Test studio'};
+  await context.route('**/api/workspace',route=>route.fulfill({json:{viewer:'Owner',zernioReady:true,configured:{},brands:[{...brand,accounts:imported?[{
+    id:'import-ig',platform:'instagram',name:'Existing account',days:[],posts:[],importedPreexisting:true,managed:true
+  }]:[]}]}}));
+  await context.route('**/api/connect',route=>route.fulfill({status:402,json:{error:'Zernio requires billing for this API action.'}}));
+  await context.route('**/api/zernio/import/options',route=>route.fulfill({json:{accounts:[{id:'acct',profileId:'profile',name:'Existing account'}]}}));
+  await context.route('**/api/zernio/import',route=>{
+    expect(route.request().postDataJSON()).toEqual({brandId:brand.id,platform:'instagram',accountId:'acct',profileId:'profile'});
+    imported=true;return route.fulfill({json:{id:'import-ig',brandId:brand.id}});
+  });
+  await page.goto('/?link=instagram#connections');
+  await page.getByRole('button',{name:'Continue with Zernio'}).click();
+  await expect(page.getByRole('alert')).toContainText('billing');
+  await page.getByRole('button',{name:'Find accounts linked in Zernio'}).click();
+  await page.getByRole('button',{name:'Import Existing account'}).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Existing account',{exact:false}).first()).toBeVisible();
+});
