@@ -98,7 +98,7 @@ test('hosted account import is brand, stage, platform and prior-snapshot scoped;
   await begin(); // snapshot includes old, even though it isn't on page 1
   assert.equal(s.profiles.length,1);
   const success = a => ({connected:'linkedin',profileId:s.profile,accountId:a._id,username:'untrusted name'});
-  const fresh = account(s.profile); s.accounts.push(fresh);
+  const fresh = account(s.profile); fresh.metadata.accountType='ORGANIZATION'; s.accounts.push(fresh);
   for (const viewer of [{sub:'someone-else'},{stage:'preview'}]) assert.equal((await callback(success(fresh),viewer)).status,400);
   assert.equal((await callback({...success(fresh),profileId:objectId()})).status,400);
   assert.equal((await callback({...success(fresh),connected:'instagram'})).status,400);

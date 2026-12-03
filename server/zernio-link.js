@@ -95,7 +95,7 @@ export async function beginZernio(owner, brand, platform, origin) {
 
 function isOrganization(account) {
   const type = account.metadata?.accountType ?? account.accountType;
-  if (type) return type === 'organization';
+  if (type) return typeof type === 'string' && type.toLowerCase() === 'organization';
   // The provider distinguishes /company/{slug} from /in/{member}.
   try {
     const url = new URL(account.profileUrl);
