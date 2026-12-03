@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
 import { handle } from '../server/http.js';
 import { sql } from '../server/db.js';
 import { safeUrl, open, seal } from '../server/security.js';
@@ -118,6 +120,39 @@ test('reporting days use provider calendars on both sides of Pacific midnight an
     assert.equal(finishedDay('instagram',at),shiftDay(at.slice(0,10),-1));
     assert.equal(finishedDay('linkedin',at),shiftDay(at.slice(0,10),-1));
   }
+});
+
+test('brand migration preserves existing IDs and avoids previously used suffixes',async () => {
+  const db = new PGlite();
+  try {
+    const migrate = async file => db.exec(await readFile(new URL(`../migrations/${file}`,import.meta.url),'utf8'));
+    await migrate('001_workspace.sql');
+    const names = ['Garden','GARDEN','Garden (2)','Forma Studio'];
+    const ids = names.map(() => crypto.randomUUID());
+    for (const [i,name] of names.entries()) {
+      await db.query(`insert into brands(id,name,owner,created_at) values($1,$2,'test',$3)`,[ids[i],name,`2020-01-0${i+1}`]);
+    }
+    await migrate('002_reporting_and_brand_names.sql');
+    const {rows} = await db.query('select id,name from brands order by created_at');
+    assert.deepEqual(rows.map(r => r.id),ids);
+    assert.deepEqual(rows.map(r => r.name),['Garden','GARDEN (3)','Garden (2)','Forma Studio (2)']);
+    for (const [name,code] of [[' garden ','23505'],['forma studio','23514']]) {
+      await assert.rejects(db.query(`insert into brands(id,name,owner) values($1,$2,'test')`,[crypto.randomUUID(),name]),{code});
+    }
+  } finally { await db.close(); }
+});
+
+test('pending authorization limits restrict requests, not returned account choices',async () => {
+  const {req,mock} = harness();
+  const {id:brandId} = await (await req('brands','POST',{name:'Authorized accounts'})).json();
+  const begin = () => req('connect','POST',{brandId,platform:'youtube'});
+  const {url} = await (await begin()).json();
+  for (let i=1;i<32;i++) assert.equal((await begin()).status,200);
+  assert.equal((await begin()).status,429);
+  mock.accounts = async () => Array.from({length:300},(_,i) => ({id:String(i),name:`Channel ${i}`}));
+  const callback = await req(`oauth/youtube/callback?state=${new URL(url).searchParams.get('state')}&code=fake`);
+  assert.equal(callback.status,200);
+  assert.match(await callback.text(),/Channel 299/);
 });
 
 test('one-use, owner-bound OAuth selection imports, encrypts and disconnects without exposing credentials',async () => {
